@@ -1,83 +1,175 @@
 // src/control-ui.ts
+function button(label, run) {
+  const el = document.createElement("button");
+  el.type = "button";
+  el.textContent = label;
+  el.addEventListener("click", run);
+  return el;
+}
+function description(text) {
+  const p = document.createElement("p");
+  p.textContent = text;
+  return p;
+}
+function publicTarget(status) {
+  const url = new URL(status.url ?? "");
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && url.hostname === "127.0.0.1") || url.username || url.password || url.pathname !== "/pair/native") throw new Error();
+  return url;
+}
 var control_ui_default = {
   id: "brain-memory",
   activate(host) {
+    const changes = new EventTarget();
     function view(header2) {
       return (container, { signal }) => {
         const panel = document.createElement(header2 ? "span" : "section");
-        const status = document.createElement("p");
-        const action = document.createElement("a");
-        action.textContent = "Add Brain";
-        action.target = "_blank";
-        action.rel = "noopener noreferrer";
-        action.hidden = true;
-        if (!header2) {
-          const title = document.createElement("h2");
-          title.textContent = "Brain memory";
-          status.textContent = "Checking this profile’s connection…";
-          panel.append(title, status);
-        }
-        panel.append(action);
         container.append(panel);
-        async function refresh() {
-          try {
-            if (!host.connection.canAdmin) throw new Error();
-            const result = await host.request("brain-memory.enrollment");
-            if (signal.aborted) return;
-            action.hidden = true;
-            if (result.connected) {
-              status.textContent = "Connected. Start a fresh personal TUI chat to recall earlier messages.";
-              return;
-            }
-            if (result.pending) {
-              status.textContent = "Confirming this profile’s approval…";
-              return;
-            }
-            if (!result.url) throw new Error();
-            const target = new URL(result.url);
-            if (target.protocol !== "https:" && !(target.protocol === "http:" && target.hostname === "127.0.0.1") || target.username || target.password || target.pathname !== "/pair/native") throw new Error();
-            status.textContent = "Connect your personal OpenClaw TUI to your workspace invitation.";
-            action.href = target.href;
-            action.hidden = false;
-          } catch {
-            if (!signal.aborted) {
-              action.hidden = true;
-              status.textContent = "Open this page as the Gateway administrator to check the connection.";
-            }
-          }
+        let dialog;
+        const active = () => !signal.aborted && host.connection.canAdmin;
+        function close() {
+          if (dialog?.open) dialog.close();
+          dialog?.remove();
+          dialog = void 0;
         }
-        action.addEventListener("click", async (event) => {
-          event.preventDefault();
-          if (action.hidden || !host.connection.canAdmin) return;
+        function modal(title, body) {
+          close();
+          dialog = document.createElement("dialog");
+          const heading = document.createElement("h2");
+          heading.textContent = title;
+          dialog.setAttribute("aria-label", title);
+          dialog.style.maxWidth = "min(36rem, 88vw)";
+          dialog.append(heading, description(body));
+          document.body.append(dialog);
+          dialog.showModal();
+          return dialog;
+        }
+        async function workspace(status) {
+          if (!active()) return;
           const tab = window.open("about:blank", "_blank");
           if (tab) tab.opener = null;
           try {
-            const { url } = await host.request("brain-memory.open");
-            if (signal.aborted || !url) throw new Error();
-            const target = new URL(url), approved = new URL(action.href);
-            if (target.href !== approved.href && !(target.origin === approved.origin && !target.username && !target.password && target.pathname === "/pair/invite/approve" && !target.search && /^#[A-Za-z0-9_-]{43}$/.test(target.hash))) throw new Error();
+            const expected = publicTarget(status), result = await host.request("brain-memory.open");
+            if (!active() || !result.url) throw new Error();
+            const target = new URL(result.url);
+            if (target.href !== expected.href && !(target.origin === expected.origin && !target.username && !target.password && target.pathname === "/pair/invite/approve" && !target.search && /^#[A-Za-z0-9_-]{43}$/.test(target.hash))) throw new Error();
+            close();
             if (tab) tab.location.replace(target.href);
             else window.location.assign(target.href);
           } catch {
             tab?.close();
-            status.textContent = "The workspace invitation for this profile is unavailable.";
-            if (header2) panel.append(status);
+            panel.append(description("This workspace invitation is unavailable."));
           }
-        });
+        }
+        async function review(action, status) {
+          if (!active()) return;
+          const copy = {
+            approve: ["Add local Brain memory", "Save your new direct messages from this profile’s paired personal TUI on this device. In future personal chats, OpenClaw sends relevant quoted passages to the model configured for that chat. Recognized secrets are redacted. You can disable recall and saving, or erase the saved copies in Brain memory.", "Approve"],
+            disable: ["Disable local memory?", "This stops saving and recall. Your saved sources stay on this device until you erase them.", "Disable"],
+            erase: ["Erase local memory?", "This deletes the saved Brain sources and search index on this device and turns local memory off. OpenClaw keeps its own chat history.", "Erase"]
+          }[action];
+          const box = modal(copy[0], copy[1]);
+          try {
+            const { nonce } = await host.request("brain-memory.review", { action });
+            if (box !== dialog || !active()) return;
+            if (!nonce) throw new Error();
+            const accept = button(copy[2], async () => {
+              accept.disabled = true;
+              try {
+                const result = await host.request("brain-memory.change", { action, nonce });
+                if (!result.changed) throw new Error();
+                close();
+                changes.dispatchEvent(new Event("change"));
+              } catch {
+                box.append(description("The change could not be confirmed. Reopen Brain memory to check its status."));
+              }
+            });
+            box.append(accept, button("Cancel", close));
+            if (action === "approve") box.append(button("Connect workspace", () => void workspace(status)));
+          } catch {
+            box.append(description("Reopen the dashboard from this profile to review local memory."), button("Close", close));
+          }
+        }
+        async function sources() {
+          const box = modal("Saved sources", "Open a recent citation to see its retained original and UTF-8 byte range.");
+          const result = document.createElement("pre");
+          result.style.whiteSpace = "pre-wrap";
+          const list = document.createElement("div");
+          box.append(list);
+          const page2 = async (before) => {
+            const { items } = await host.request("brain-memory.citations", before ? { before } : {}).catch(() => ({ items: [] }));
+            if (box !== dialog || !active()) return;
+            for (const item of items ?? []) list.append(button(`⟨${item.number}⟩ · ${item.question} · bytes [${item.start},${item.end})`, async () => {
+              try {
+                const source = await host.request("brain-memory.source", { id: item.source });
+                result.textContent = source.text && source.sha256 ? `${source.text}
+
+Source ${item.source}
+Bytes [${item.start},${item.end})
+SHA-256 ${source.sha256}` : "Source unavailable.";
+              } catch {
+                result.textContent = "Source unavailable.";
+              }
+            }));
+            if (!before && !items?.length) list.append(description("No passages have been recalled yet."));
+            if (items?.length === 24) {
+              const older = button("Older citations", () => {
+                older.remove();
+                void page2(items.at(-1).cursor);
+              });
+              list.append(older);
+            }
+          };
+          void page2();
+          box.append(button("Close", close), result);
+        }
+        async function refresh() {
+          try {
+            if (!active()) throw new Error();
+            const status = await host.request("brain-memory.enrollment");
+            if (!active()) return;
+            panel.replaceChildren();
+            if (!header2) {
+              const title = document.createElement("h2");
+              title.textContent = "Brain memory";
+              panel.append(title);
+            }
+            if (status.connected || status.pending) {
+              if (!header2) panel.append(description(status.connected ? "Connected to your Brain workspace." : "Confirming your workspace approval…"));
+            } else if (status.local) {
+              if (header2) panel.append(button("Local memory is on", () => void review("disable", status)));
+              else panel.append(description("Local memory is on for your paired personal TUI."), button("Disable memory", () => void review("disable", status)));
+            } else if (status.url || typeof status.local === "boolean") {
+              panel.append(button("Add Brain", async () => {
+                if (status.invited) return void workspace(status);
+                const latest = await host.request("brain-memory.enrollment").catch(() => void 0);
+                if (latest?.invited) return void workspace(latest);
+                if (latest && !latest.connected && !latest.pending && !latest.local) void review("approve", latest);
+                else void refresh();
+              }));
+              if (!header2 && status.url && !status.invited) panel.append(button("Connect workspace", () => void workspace(status)));
+            } else throw new Error();
+            if (!header2 && status.retained) panel.append(button("View saved source", sources), button("Erase local memory", () => void review("erase", status)));
+          } catch {
+            if (!signal.aborted && !header2) panel.replaceChildren(description("Open Brain memory as the Gateway administrator."));
+          }
+        }
         void refresh();
+        changes.addEventListener("change", refresh);
         window.addEventListener("focus", refresh);
         return { dispose() {
+          close();
+          changes.removeEventListener("change", refresh);
           window.removeEventListener("focus", refresh);
           panel.remove();
         } };
       };
     }
     const page = host.ui.registerPage({ id: "memory", label: "Brain memory", mount: view(false) });
-    const navigation = host.ui.registerNavigation({ id: "memory", label: "Brain memory", page: { id: "memory" }, icon: "brain" });
+    const nav = host.ui.registerNavigation({ id: "memory", label: "Brain memory", page: { id: "memory" }, icon: "brain" });
     const header = host.ui.registerAccessory({ id: "add-brain", placement: "session-header", mount: view(true) });
     return () => {
       header();
-      navigation();
+      nav();
       page();
     };
   }
