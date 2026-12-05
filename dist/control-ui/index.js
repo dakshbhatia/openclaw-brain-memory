@@ -83,7 +83,7 @@ var control_ui_default = {
         async function review(action, status) {
           if (!active()) return;
           const copy = {
-            approve: ["Add local Brain memory", "Save your new direct messages from this profile’s paired personal TUI on this device. In future personal chats, OpenClaw sends relevant quoted passages to the model configured for that chat. Recognized secrets are redacted. You can disable recall and saving, or erase the saved copies in Brain memory.", "Approve"],
+            "approve-replies": [status.local ? "Include assistant replies?" : "Add local Brain memory", "Save your new direct messages and the assistant’s visible final replies from this profile’s paired personal TUI on this device. Each source identifies who said it. A promise records what was said; it does not confirm completion. In future personal chats, OpenClaw sends relevant quoted passages to the model configured for that chat. Recognized secrets are redacted. You can disable recall and saving, or erase the saved copies in Brain memory.", "Approve"],
             disable: ["Disable local memory?", "This stops saving and recall. Your saved sources stay on this device until you erase them.", "Disable"],
             erase: ["Erase local memory?", "This deletes the saved Brain sources and search index on this device and turns local memory off. OpenClaw keeps its own chat history.", "Erase"]
           }[action];
@@ -106,7 +106,7 @@ var control_ui_default = {
             const actions = document.createElement("div");
             actions.className = "brain-memory-actions";
             actions.append(accept, button("Cancel", close));
-            if (action === "approve") actions.append(button("Connect workspace", () => void workspace(status)));
+            if (action === "approve-replies" && !status.local) actions.append(button("Connect workspace", () => void workspace(status)));
             box.append(actions);
           } catch {
             box.append(description("Reopen the dashboard from this profile to review local memory."), button("Close", close));
@@ -124,7 +124,8 @@ var control_ui_default = {
             for (const item of items ?? []) list.append(button(`⟨${item.number}⟩ · ${item.question} · bytes [${item.start},${item.end})`, async () => {
               try {
                 const source = await host.request("brain-memory.source", { id: item.source });
-                result.textContent = source.text && source.sha256 ? `${source.text}
+                result.textContent = source.text && source.sha256 ? `${source.role === "assistant" ? "Assistant" : "User"}
+${source.text}
 
 Source ${item.source}
 Bytes [${item.start},${item.end})
@@ -160,13 +161,17 @@ SHA-256 ${source.sha256}` : "Source unavailable.";
               if (!header2) panel.append(description(status.connected ? "Connected to your Brain workspace." : "Confirming your workspace approval…"));
             } else if (status.local) {
               if (header2) panel.append(button("Local memory is on", () => void review("disable", status)));
-              else panel.append(description("Local memory is on for your paired personal TUI."), button("Disable memory", () => void review("disable", status)));
+              else {
+                panel.append(description(status.replies ? "Local memory saves your messages and the assistant’s final replies." : "Local memory saves your messages."));
+                if (!status.replies) panel.append(button("Include assistant replies", () => void review("approve-replies", status)));
+                panel.append(button("Disable memory", () => void review("disable", status)));
+              }
             } else if (status.url || typeof status.local === "boolean") {
               panel.append(button("Add Brain", async () => {
                 if (status.invited) return void workspace(status);
                 const latest = await host.request("brain-memory.enrollment").catch(() => void 0);
                 if (latest?.invited) return void workspace(latest);
-                if (latest && !latest.connected && !latest.pending && !latest.local) void review("approve", latest);
+                if (latest && !latest.connected && !latest.pending && !latest.local) void review("approve-replies", latest);
                 else void refresh();
               }));
               if (!header2 && status.url && !status.invited) panel.append(button("Connect workspace", () => void workspace(status)));

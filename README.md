@@ -1,22 +1,24 @@
 # Brain Memory for OpenClaw
 
-Brain gives a personal OpenClaw TUI cited recall across chats. On a new profile, the TypeScript plugin keeps memory on the computer running your Gateway. After you approve, it saves eligible messages from your personal TUI and retrieves relevant quotes for later chats in that profile. Requires OpenClaw 2026.12.3 or later.
+Brain gives a personal OpenClaw TUI cited recall across chats. On a new profile, the TypeScript plugin keeps memory on the computer running your Gateway. After you approve, it saves eligible direct user messages and visible final assistant replies with their speaker. Later chats can quote the saved Original. Requires OpenClaw 2026.12.3 or later.
 
 ## Install
 
 Run this in the personal OpenClaw profile that will use Brain. OpenClaw asks you to review the source and its conversation-read capability.
 
 ```sh
-openclaw plugins install git:github.com/dakshbhatia/openclaw-brain-memory@v0.4.0
+openclaw plugins install git:github.com/dakshbhatia/openclaw-brain-memory@v0.5.0
 ```
 
-The [release](https://github.com/dakshbhatia/openclaw-brain-memory/releases/tag/v0.4.0) also includes a downloadable plugin archive and checksum.
+The [release](https://github.com/dakshbhatia/openclaw-brain-memory/releases/tag/v0.5.0) also includes a downloadable plugin archive and checksum.
 
 The Gateway activates the installed plugin when it starts. To check the loaded version and hooks, run `openclaw plugins inspect brain-memory --runtime --json`.
 
 ## Use local memory
 
-In the owner dashboard, click **Add Brain**, review the local storage and model access, and click **Approve**. In the paired personal TUI, say something you want to use later. Enter `/new` and ask about it. Relevant quotes can reach the model configured for that profile.
+In the owner dashboard, click **Add Brain**, review the local storage and model access, and click **Approve**. In the paired personal TUI, say something you want to use later. After the assistant makes a commitment, enter `/new` and ask **what did you say you’d do?** Brain finds earlier first-person commitments and gives your configured model the attributed passage and a citation. A separate question about what you promised looks up your own words.
+
+Profiles with an earlier user-only approval can review the expanded permission in the dashboard. Assistant capture begins after approval. A quoted commitment records what was said.
 
 Open **Brain memory** in the dashboard to view cited source text and its UTF-8 byte range. **Disable memory** stops capture and recall. **Erase local memory** deletes the plugin’s retained sources and switches memory off. OpenClaw manages its own chat history independently. Group chats, forwarded messages and unattended runs are excluded.
 
