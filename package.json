@@ -1,0 +1,23 @@
+{
+  "name": "brain-memory",
+  "version": "0.3.0",
+  "type": "module",
+  "openclaw": {
+    "extensions": [
+      "./index.mjs"
+    ],
+    "compat": {
+      "pluginApi": ">=2026.12.3"
+    },
+    "build": {
+      "openclawVersion": "2026.12.3"
+    }
+  },
+  "files": [
+    "index.mjs",
+    "dist/control-ui/index.js",
+    "openclaw.plugin.json"
+  ],
+  "description": "OpenClaw memory with cited recall across personal TUI sessions.",
+  "homepage": "https://brain.new"
+}
