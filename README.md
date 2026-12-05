@@ -16,7 +16,7 @@ The Gateway activates the installed plugin when it starts. To check the loaded v
 
 ## Use local memory
 
-In the owner dashboard, click **Add Brain**, review the local storage and model access, and click **Approve**. In the paired personal TUI, say something you want to use later. After the assistant makes a commitment, enter `/new` and ask **what did you say you’d do?** Brain finds earlier first-person commitments and gives your configured model the attributed passage and a citation. A separate question about what you promised looks up your own words.
+In the owner dashboard, click **Add Brain**, review the local storage and model access, and click **Approve**. In the paired personal TUI, say something you want to use later. After the assistant makes a commitment, enter `/new` and ask **what did you say you’d do?** For this direct request Brain displays the most recent matching Original with its speaker and source in the TUI. OpenClaw can deliver the saved quote without calling a model. A separate question about what you promised looks up your own words.
 
 Profiles with an earlier user-only approval can review the expanded permission in the dashboard. Assistant capture begins after approval. A quoted commitment records what was said.
 

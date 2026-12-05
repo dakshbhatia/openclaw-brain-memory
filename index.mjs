@@ -1255,6 +1255,12 @@ function recallIntent(text2) {
   const promise = !!speaker && /\b(?:promis(?:e|ed|es)|commit(?:ment|ments|ted)?|agree(?:d)? to|(?:i|you)(?:'d| would| (?:were|was) going to)\b)/u.test(q);
   return { speaker, promise };
 }
+function directPromiseSpeaker(text2) {
+  const q = text2.trim().toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/gu, " ").replace(/[?.!]$/, "").trim();
+  for (const [speaker, subject, possessive] of [["assistant", "you", "your"], ["user", "i", "my"]]) {
+    if (q === `what did ${subject} say ${subject}'d do` || q === `what did ${subject} say ${subject} would do` || q === `what did ${subject} promise` || q === `what did ${subject} promise to do` || q === `what are ${possessive} promises` || q === `what are ${possessive} commitments`) return speaker;
+  }
+}
 
 // src/enrollment.ts
 import { createHash as createHash2, randomBytes } from "node:crypto";
@@ -1601,7 +1607,8 @@ function database(state, create) {
       CREATE TABLE IF NOT EXISTS sources (id TEXT UNIQUE NOT NULL, session TEXT NOT NULL, body TEXT NOT NULL, sha256 TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS citations (turn TEXT NOT NULL, number INTEGER NOT NULL, source TEXT NOT NULL, start INTEGER NOT NULL, end INTEGER NOT NULL, UNIQUE(turn,number));
       CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(body, content='sources', content_rowid='rowid', tokenize='porter unicode61');`);
-    db.exec(`CREATE TABLE IF NOT EXISTS assistant_grant (singleton INTEGER PRIMARY KEY CHECK(singleton=1), generation TEXT NOT NULL);
+    db.exec(`CREATE TABLE IF NOT EXISTS direct_answers(turn TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS assistant_grant (singleton INTEGER PRIMARY KEY CHECK(singleton=1), generation TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS source_speakers (id TEXT PRIMARY KEY, role TEXT NOT NULL CHECK(role IN ('user','assistant')), owner_turn TEXT NOT NULL, native_entry TEXT, promise_start INTEGER, promise_end INTEGER);
       CREATE UNIQUE INDEX IF NOT EXISTS source_final ON source_speakers(owner_turn) WHERE role='assistant';
       CREATE INDEX IF NOT EXISTS source_promises ON source_speakers(role) WHERE promise_start IS NOT NULL;`);
@@ -1632,7 +1639,7 @@ function decide(state, action) {
     db.exec("BEGIN IMMEDIATE");
     const current = consent(db);
     if (action === "erase") {
-      db.exec("DELETE FROM assistant_grant; DELETE FROM source_speakers; DELETE FROM citations; DELETE FROM sources; INSERT INTO search(search) VALUES('rebuild'); DELETE FROM consent");
+      db.exec("DELETE FROM direct_answers; DELETE FROM assistant_grant; DELETE FROM source_speakers; DELETE FROM citations; DELETE FROM sources; INSERT INTO search(search) VALUES('rebuild'); DELETE FROM consent");
     } else if (action === "approve" || action === "approve-replies") {
       if (current && current.device !== device) throw new Error("Device changed");
       if (!current?.enabled || action === "approve-replies" && !current.replies) {
@@ -1742,7 +1749,7 @@ function saveReply(state, generation, device, session, ownerTurn, entry, body) {
     db.exec("BEGIN IMMEDIATE");
     const current = consent(db);
     if (!current?.enabled || !current.replies || current.generation !== generation || current.device !== device || profileDevice(state) !== device) return;
-    if (!db.prepare("SELECT 1 FROM sources WHERE id=? AND session=?").get(ownerTurn, session)) return;
+    if (!db.prepare("SELECT 1 FROM sources WHERE id=? AND session=?").get(ownerTurn, session) || db.prepare("SELECT 1 FROM direct_answers WHERE turn=?").get(ownerTurn)) return;
     if (db.prepare("SELECT 1 FROM source_speakers WHERE role='assistant' AND owner_turn=?").get(ownerTurn)) return;
     const key = digest2(JSON.stringify([ownerTurn, "assistant-final", entry]));
     insertSource(db, key, session, body, "assistant", ownerTurn, entry);
@@ -1796,6 +1803,53 @@ Source ⟨${r.number}⟩ ${r.source} bytes [${r.start},${r.end})`];
     insertSource(db, key, session, body, "user", key, null);
     db.exec("COMMIT");
     if (quotes.length) return heading + quotes.join("\n");
+  } finally {
+    db.close();
+  }
+}
+function directPromiseReply(state, generation, device, session, key, body, speaker) {
+  const approval = localStatus(state);
+  if (!approval?.enabled || !approval.replies || approval.generation !== generation || approval.device !== device || profileDevice(state) !== device) return;
+  localTurn(state, generation, device, session, key, body);
+  const db = database(state, false);
+  if (!db) return;
+  try {
+    db.exec("BEGIN IMMEDIATE");
+    const current = consent(db);
+    if (!current?.enabled || !current.replies || current.generation !== generation || current.device !== device || profileDevice(state) !== device) return;
+    const question = db.prepare("SELECT session,sha256 FROM sources WHERE id=?").get(key);
+    if (question?.session !== session || question.sha256 !== digest2(body)) return;
+    const rows = db.prepare(`SELECT c.source,c.number,c.start,c.end,s.body,s.sha256,COALESCE(m.role,'user') role
+      FROM citations c JOIN sources s ON s.id=c.source LEFT JOIN source_speakers m ON m.id=s.id
+      WHERE c.turn=? AND s.session!=? ORDER BY c.number`).all(key, session);
+    const finish = (text2) => {
+      db.prepare("INSERT OR IGNORE INTO direct_answers VALUES(?)").run(key);
+      db.exec("COMMIT");
+      return text2;
+    };
+    const label = speaker === "assistant" ? "Assistant" : "User";
+    if (!rows.length) return finish(`No earlier ${speaker === "assistant" ? "assistant" : "user"} promise was found in this profile’s saved Brain memory.`);
+    const sections = [];
+    for (const r of /\b(?:promises|commitments)\b/iu.test(body) ? rows : rows.slice(0, 1)) {
+      if (r.role !== speaker || typeof r.body !== "string" || r.sha256 !== digest2(r.body)) return;
+      const bytes2 = Buffer.from(r.body), start = Number(r.start), end = Number(r.end);
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start || end > bytes2.length) return;
+      const excerpt = bytes2.subarray(start, end).toString(), complete = start === 0 && end === bytes2.length;
+      const ref = `Source ⟨${r.number}⟩ ${r.source} bytes [${start},${end})`;
+      if (/\b(?:MEDIA|ATTACHMENT):|\[\[(?:reply_|audio_|video_|tts)|<\||[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/iu.test(excerpt)) {
+        sections.push(`${label} · Open the saved Original in Brain memory.
+${ref}`);
+        continue;
+      }
+      const fence = "`".repeat(Math.max(3, ...Array.from(excerpt.matchAll(/`+/g), (m) => m[0].length + 1)));
+      sections.push(`${label} · ${complete ? "Complete original" : "Excerpt from the original"}
+
+${fence}text
+${excerpt}
+${fence}
+${ref}`);
+    }
+    return finish((sections.length > 1 ? "Earlier promises, newest first.\n\n" : "") + sections.join("\n\n"));
   } finally {
     db.close();
   }
@@ -1983,11 +2037,34 @@ var index_default = {
         arrival.direct = true;
       }
     });
-    api.on("before_prompt_build", async (event, ctx) => {
-      const prompt = event.currentUserMessage ?? event.prompt;
+    function admittedTurn(prompt, ctx) {
       if (!ctx.runId) return;
       const arrival = admissions.get(ctx.runId);
-      if (!arrival?.direct || !ctx.requesterDeviceId || ctx.trigger !== "user" || ctx.agentId !== "main" || ctx.channel !== "webchat" || ctx.messageProvider !== "webchat" || ctx.chatId !== arrival.session || ctx.sessionKey !== arrival.session || ctx.jobId || ctx.execRequestOwners?.length || ctx.inputProvenance && ctx.inputProvenance.kind !== "external_user" || !ctx.hookInvocation || typeof prompt !== "string" || digest2(prompt) !== arrival.hash) return;
+      if (!arrival?.direct || !ctx.requesterDeviceId || ctx.trigger !== "user" || ctx.agentId !== "main" || ctx.channel !== "webchat" || ctx.messageProvider !== "webchat" || ctx.chatId !== arrival.session || ctx.sessionKey !== arrival.session || ctx.jobId || ctx.execRequestOwners?.length || ctx.inputProvenance && ctx.inputProvenance.kind !== "external_user" || typeof prompt !== "string" || digest2(prompt) !== arrival.hash) return;
+      return arrival;
+    }
+    api.on("before_agent_reply", (event, ctx) => {
+      const prompt = event.cleanedBody, speaker = directPromiseSpeaker(prompt);
+      if (!speaker || !ctx.runId || !ctx.requesterDeviceId) return;
+      const arrival = admittedTurn(prompt, ctx);
+      if (!arrival?.generation) return;
+      try {
+        if (readBinding(state())) return;
+        const key = digest2(JSON.stringify([ctx.requesterDeviceId, arrival.session, ctx.runId]));
+        const text2 = directPromiseReply(state(), arrival.generation, ctx.requesterDeviceId, arrival.session, key, cleanPrompt(prompt), speaker);
+        if (text2 && !readBinding(state())) {
+          arrival.claimed = true;
+          delete arrival.reply;
+          return { handled: true, reply: { text: text2 } };
+        }
+      } catch {
+        api.logger.warn("Brain native recall unavailable for this turn.");
+      }
+    }, { eligibleTriggers: ["user"] });
+    api.on("before_prompt_build", async (event, ctx) => {
+      const prompt = event.currentUserMessage ?? event.prompt;
+      const arrival = admittedTurn(prompt, ctx);
+      if (!arrival || arrival.claimed || !ctx.hookInvocation || !ctx.runId || !ctx.requesterDeviceId) return;
       let binding, clean;
       try {
         binding = readBinding(state());
