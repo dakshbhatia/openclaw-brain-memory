@@ -7,10 +7,10 @@ Brain gives a personal OpenClaw TUI cited recall across chats. On a new profile,
 Run this in the personal OpenClaw profile that will use Brain. OpenClaw asks you to review the source and its conversation-read capability.
 
 ```sh
-openclaw plugins install git:github.com/dakshbhatia/openclaw-brain-memory@v0.6.0
+openclaw plugins install git:github.com/dakshbhatia/openclaw-brain-memory@v0.6.1
 ```
 
-The [release](https://github.com/dakshbhatia/openclaw-brain-memory/releases/tag/v0.6.0) also includes a downloadable plugin archive and checksum.
+The [release](https://github.com/dakshbhatia/openclaw-brain-memory/releases/tag/v0.6.1) also includes a downloadable plugin archive and checksum.
 
 The Gateway activates the installed plugin when it starts. To check the loaded version and hooks, run `openclaw plugins inspect brain-memory --runtime --json`.
 

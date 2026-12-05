@@ -1619,7 +1619,7 @@ function classifyPromise(question) {
 
 // src/commitment.ts
 var future = new RegExp("^(?:(?:yes|sure|okay|ok|absolutely|of course)[,!:—–-]\\s*)?(?:i(?:['’]ll| will|(?:['’]m| am) going to)|i (?:promise|plan|intend|commit) to)\\s+(?!not\\b|never\\b)\\p{L}", "iu");
-var introduction = /\b(?:examples?|dialogue|sample|quoted text|quotation|(?:he|she|they|you) (?:said|wrote))\b[^.!?]*:\s*$/iu;
+var introduction = /\b(?:examples?|dialogue|sample|quoted text|quotation|said|wrote|replied|reported|stated|quoted)\b[^.!?]*:\s*$/iu;
 function promiseSpan(text2) {
   let fence = "", closingQuote = "", example = false;
   for (const line of text2.matchAll(/[^\r\n]*(?:\r\n|[\r\n]|$)/gu)) {
@@ -1649,7 +1649,7 @@ function promiseSpan(text2) {
       example = true;
       continue;
     }
-    if (example || /\b(?:examples?|dialogue|sample|said|wrote|quoted)\s*:\s*\S/iu.test(prose)) continue;
+    if (example || /\b(?:examples?|dialogue|sample|said|wrote|replied|reported|stated|quoted)\s*:\s*\S/iu.test(prose)) continue;
     for (const sentence of prose.matchAll(/(?:^|(?<=[.!?])\s+)([^.!?]+[.!?]?)/gu)) {
       const raw = sentence[1];
       const clean = raw.replace(/^\s*(?:[-*]\s+|\d+[.)]\s+)?/u, "").trimEnd();
@@ -1667,12 +1667,12 @@ function promiseSpan(text2) {
   }
 }
 function upgradePromiseSpans(db, includeReplies) {
-  const done = db.prepare("SELECT 1 FROM promise_index_versions WHERE role=? AND version=2");
+  const done = db.prepare("SELECT 1 FROM promise_index_versions WHERE role=? AND version=3");
   const rows = db.prepare(`SELECT s.id,s.body,s.sha256 FROM sources s
     LEFT JOIN source_speakers m ON m.id=s.id WHERE COALESCE(m.role,'user')=? ORDER BY s.rowid`);
   const update = db.prepare(`INSERT INTO source_speakers(id,role,owner_turn,native_entry,promise_start,promise_end)
     VALUES(?,?,?,NULL,?,?) ON CONFLICT(id) DO UPDATE SET promise_start=excluded.promise_start,promise_end=excluded.promise_end`);
-  const complete = db.prepare("INSERT OR REPLACE INTO promise_index_versions VALUES(?,2)");
+  const complete = db.prepare("INSERT OR REPLACE INTO promise_index_versions VALUES(?,3)");
   for (const role of includeReplies ? ["user", "assistant"] : ["user"]) {
     if (done.get(role)) continue;
     for (const row of rows.iterate(role)) {
