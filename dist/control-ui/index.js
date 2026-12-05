@@ -19,6 +19,26 @@ function publicTarget(status) {
 var control_ui_default = {
   id: "brain-memory",
   activate(host) {
+    const style = document.createElement("style");
+    style.textContent = `
+      dialog.brain-memory-dialog {
+        box-sizing: border-box; width: min(36rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem);
+        padding: clamp(1.1rem, 4vw, 1.75rem); overflow: auto; overflow-wrap: anywhere;
+        color-scheme: inherit; font: inherit; color: var(--text, CanvasText); background: var(--bg, Canvas);
+        border: 1px solid var(--border, GrayText); border-radius: .85rem; box-shadow: 0 1rem 3rem #0004;
+      }
+      dialog.brain-memory-dialog::backdrop { background: #0007; }
+      .brain-memory-dialog h2 { font-size: 1.35rem; line-height: 1.3; margin: 0 0 .65rem; }
+      .brain-memory-dialog p { margin: 0 0 1.1rem; line-height: 1.55; }
+      .brain-memory-dialog button {
+        color: inherit; background: var(--bg-elevated, ButtonFace); font: inherit; font-weight: 550;
+        border: 1px solid var(--border, GrayText); border-radius: .45rem; padding: .45rem .8rem; cursor: pointer;
+      }
+      .brain-memory-dialog button:focus-visible { outline: 2px solid var(--accent, Highlight); outline-offset: 2px; }
+      .brain-memory-dialog button:disabled { opacity: .6; cursor: default; }
+      .brain-memory-dialog .brain-memory-actions { display: flex; flex-wrap: wrap; gap: .65rem; }
+    `;
+    document.head.append(style);
     const changes = new EventTarget();
     function view(header2) {
       return (container, { signal }) => {
@@ -37,7 +57,7 @@ var control_ui_default = {
           const heading = document.createElement("h2");
           heading.textContent = title;
           dialog.setAttribute("aria-label", title);
-          dialog.style.maxWidth = "min(36rem, 88vw)";
+          dialog.className = "brain-memory-dialog";
           dialog.append(heading, description(body));
           document.body.append(dialog);
           dialog.showModal();
@@ -83,8 +103,11 @@ var control_ui_default = {
                 box.append(description("The change could not be confirmed. Reopen Brain memory to check its status."));
               }
             });
-            box.append(accept, button("Cancel", close));
-            if (action === "approve") box.append(button("Connect workspace", () => void workspace(status)));
+            const actions = document.createElement("div");
+            actions.className = "brain-memory-actions";
+            actions.append(accept, button("Cancel", close));
+            if (action === "approve") actions.append(button("Connect workspace", () => void workspace(status)));
+            box.append(actions);
           } catch {
             box.append(description("Reopen the dashboard from this profile to review local memory."), button("Close", close));
           }
@@ -171,6 +194,7 @@ SHA-256 ${source.sha256}` : "Source unavailable.";
       header();
       nav();
       page();
+      style.remove();
     };
   }
 };
