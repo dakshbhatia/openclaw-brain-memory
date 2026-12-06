@@ -1228,6 +1228,7 @@ function uniquePastReply(db, words, currentSession) {
   const matches = db.prepare(`SELECT q.id,q.body,q.sha256 FROM search JOIN sources q ON q.rowid=search.rowid
     LEFT JOIN source_speakers owner ON owner.id=q.id WHERE search MATCH ?
     AND q.session!=? AND COALESCE(owner.role,'user')='user'
+    AND NOT EXISTS (SELECT 1 FROM imported_sources a WHERE a.id=q.id)
     AND NOT EXISTS (SELECT 1 FROM direct_answers d WHERE d.turn=q.id) ORDER BY q.rowid DESC LIMIT 2`).all(
     words.map((w) => '"' + w + '"').join(" AND "),
     currentSession
@@ -1240,7 +1241,7 @@ function uniquePastReply(db, words, currentSession) {
   const row = db.prepare(`SELECT s.id,s.body,s.sha256 FROM source_speakers reply
     JOIN sources s ON s.id=reply.id JOIN sources q ON q.id=reply.owner_turn
     WHERE reply.owner_turn=? AND reply.role='assistant' AND reply.native_entry IS NOT NULL AND s.session=q.session`).get(parent.id);
-  if (typeof row?.body !== "string" || typeof row.id !== "string" || !row.body.trim() || Buffer.byteLength(row.body) > 420 || digest2(row.body) !== row.sha256) return;
+  if (typeof row?.body !== "string" || typeof row.id !== "string" || !row.body.trim() || digest2(row.body) !== row.sha256) return;
   return { id: row.id, text: row.body };
 }
 function renderOriginal(label, id, number, start, end, excerpt, complete) {
@@ -1255,6 +1256,53 @@ ${fence}text
 ${excerpt}
 ${fence}
 ${reference2}`;
+}
+
+// src/alfred-chat.ts
+var MAX_CHAT_BYTES = 2 * 1024 * 1024;
+var MAX_MESSAGE_BYTES = 96 * 1024;
+var archiveName = "brain.alfred.chat.v1";
+function readAlfredChat(raw) {
+  if (Buffer.byteLength(raw) > MAX_CHAT_BYTES) throw new Error("The chat exceeds 2 MiB.");
+  const rows = JSON.parse(raw);
+  if (!Array.isArray(rows) || !rows.length || rows.length > 2e3)
+    throw new Error("Choose a chat containing 1–2000 messages.");
+  const messages = rows.map((row) => {
+    if (!row || typeof row !== "object" || Object.keys(row).length !== 2 || row.role !== "assistant" && row.role !== "user" || typeof row.content !== "string" || !row.content.trim() || Buffer.byteLength(row.content) > MAX_MESSAGE_BYTES || cleanPrompt(row.content) !== row.content || /ba_[A-Za-z0-9_-]{43}/u.test(row.content))
+      throw new Error("Expected text-only user or assistant messages without recognized secrets.");
+    return [row.role, row.content];
+  });
+  return { messages, transcript: digest2(JSON.stringify(messages)) };
+}
+function storeAlfredChat(db, raw, generation) {
+  const { messages, transcript } = readAlfredChat(raw);
+  const session = archiveName + ":" + transcript;
+  const insert = db.prepare("INSERT INTO sources(id,session,body,sha256) VALUES(?,?,?,?) ON CONFLICT(id) DO NOTHING");
+  const index = db.prepare("INSERT INTO search(rowid,body) VALUES(?,?)");
+  const speaker = db.prepare("INSERT INTO source_speakers(id,role,owner_turn) VALUES(?,?,?)");
+  const provenance = db.prepare("INSERT INTO imported_sources(id,transcript,ordinal,grant_generation) VALUES(?,?,?,?)");
+  const existing = db.prepare(`SELECT s.body,s.sha256,m.role FROM sources s JOIN imported_sources a ON a.id=s.id
+    JOIN source_speakers m ON m.id=s.id WHERE s.id=? AND s.session=? AND a.transcript=? AND a.ordinal=?`);
+  const approve = db.prepare("UPDATE imported_sources SET grant_generation=? WHERE id=?");
+  let added = 0;
+  const original_ids = messages.map(([role, body], ordinal) => {
+    const id = digest2([archiveName, transcript, ordinal].join("\0"));
+    const sha = digest2(body);
+    const row = insert.run(id, session, body, sha);
+    if (row.changes) {
+      index.run(row.lastInsertRowid, body);
+      speaker.run(id, role, id);
+      provenance.run(id, transcript, ordinal, generation);
+      added++;
+    } else {
+      const saved = existing.get(id, session, transcript, ordinal);
+      if (!saved || saved.body !== body || saved.sha256 !== sha || saved.role !== role)
+        throw new Error("Source identity conflict.");
+      approve.run(generation, id);
+    }
+    return id;
+  });
+  return { added, count: messages.length, original_ids };
 }
 
 // src/local.ts
@@ -1669,7 +1717,7 @@ function promiseSpan(text2) {
 function upgradePromiseSpans(db, includeReplies) {
   const done = db.prepare("SELECT 1 FROM promise_index_versions WHERE role=? AND version=3");
   const rows = db.prepare(`SELECT s.id,s.body,s.sha256 FROM sources s
-    LEFT JOIN source_speakers m ON m.id=s.id WHERE COALESCE(m.role,'user')=? ORDER BY s.rowid`);
+    LEFT JOIN source_speakers m ON m.id=s.id WHERE COALESCE(m.role,'user')=? AND NOT EXISTS (SELECT 1 FROM imported_sources a WHERE a.id=s.id) ORDER BY s.rowid`);
   const update = db.prepare(`INSERT INTO source_speakers(id,role,owner_turn,native_entry,promise_start,promise_end)
     VALUES(?,?,?,NULL,?,?) ON CONFLICT(id) DO UPDATE SET promise_start=excluded.promise_start,promise_end=excluded.promise_end`);
   const complete = db.prepare("INSERT OR REPLACE INTO promise_index_versions VALUES(?,3)");
@@ -1700,6 +1748,17 @@ function recallIntent(text2) {
 function directPromiseSpeaker(text2) {
   const intent = classifyPromise(text2);
   return intent?.mode === "direct" ? intent.speaker : void 0;
+}
+
+// src/passage.ts
+function prefixEnd(bytes2, limit) {
+  let end = Math.min(bytes2.length, limit);
+  while (end > 0 && end < bytes2.length && (bytes2[end] & 192) === 128) end--;
+  return end;
+}
+function labelLine(line) {
+  const s = line.trim().replace(/^\*\*(.+)\*\*$/u, "$1");
+  return s.length > 0 && s.length <= 120 && (/[:：]$/.test(s) || /^#{1,6}\s+\S/u.test(s));
 }
 
 // src/retrieval.ts
@@ -1755,17 +1814,16 @@ function range(body, first, last) {
   const line = Math.max(body.lastIndexOf("\n", first - 1), body.lastIndexOf("\r", first - 1)) + 1;
   let start = Math.max(line, first - 72);
   if (start && /[\uDC00-\uDFFF]/.test(body[start])) start--;
-  const tail = body.slice(start).search(/[\r\n]/u);
-  const end = tail < 0 ? body.length : start + tail;
+  const tail = body.slice(last).search(/[\r\n]/u);
+  let end = tail < 0 ? body.length : last + tail;
+  if (end < body.length && labelLine(body.slice(line, end))) {
+    const following = /^(?:\r\n|\n|\r)([^\r\n]+)/u.exec(body.slice(end));
+    if (following?.[1]?.trim() && !labelLine(following[1])) end += following[0].length;
+  }
   while (start < first && Buffer.byteLength(body.slice(start, last)) > 420) {
     start += String.fromCodePoint(body.codePointAt(start)).length;
   }
-  let bytes2 = 0;
-  for (const c of body.slice(start, end)) {
-    const n = Buffer.byteLength(c);
-    if (bytes2 + n > 420) break;
-    bytes2 += n;
-  }
+  const bytes2 = prefixEnd(Buffer.from(body.slice(start, end)), 420);
   const startByte = Buffer.byteLength(body.slice(0, start));
   return { start: startByte, end: startByte + bytes2 };
 }
@@ -1826,14 +1884,19 @@ function rankedSources(db, session, replies, role, promise, words, question) {
   const terms = selected.map((s) => words.find((w) => canonical2.get(w) === s));
   const match = terms.map((w) => '"' + w + '"').join(" OR ");
   const marker = randomUUID(), open = "" + marker, close = marker + "";
+  const asksAlfred = /\b(?:did|does) alfred (?:say|suggest|recommend|call|tell|mean|mention)|\balfred(?:'s|’s) (?:answer|reply|recommendation)\b/iu.test(question);
+  const allowArchive = !!replies && !role && !promise && !pastReplyTopic(question);
   const rows = db.prepare(
     `SELECT s.id,s.body,s.sha256,COALESCE(m.role,'user') AS role,
-      m.promise_start AS lo,m.promise_end AS hi,highlight(search,0,?,?) AS marked
+      a.id AS archived,m.promise_start AS lo,m.promise_end AS hi,highlight(search,0,?,?) AS marked
     FROM search JOIN sources s ON s.rowid=search.rowid LEFT JOIN source_speakers m ON m.id=s.id
-    WHERE search MATCH ? AND s.session!=? AND (? OR COALESCE(m.role,'user')='user')
+    LEFT JOIN imported_sources a ON a.id=s.id
+    WHERE (a.id IS NULL OR (? AND a.grant_generation=(SELECT generation FROM consent WHERE singleton=1)))
+      AND (?=0 OR (a.id IS NOT NULL AND m.role='assistant'))
+      AND search MATCH ? AND s.session!=? AND (? OR COALESCE(m.role,'user')='user')
       AND (?!='user' OR COALESCE(m.role,'user')='user')
     ORDER BY rank,s.rowid DESC LIMIT 48`
-  ).all(open, close, match, session, replies, role ?? "");
+  ).all(open, close, Number(allowArchive), Number(asksAlfred), match, session, replies, role ?? "");
   const matches = rows.map((row) => ({ row, spans: hits(row, open, close) }));
   const surfaces = stems(db, [...new Set(matches.flatMap((r) => r.spans.map((h) => h.surface)))]);
   const found = /* @__PURE__ */ new Map();
@@ -1844,10 +1907,14 @@ function rankedSources(db, session, replies, role, promise, words, question) {
   }
   const linked = db.prepare(`SELECT s.id,s.body,s.sha256,m.role,m.promise_start AS lo,m.promise_end AS hi
     FROM source_speakers m JOIN sources s ON s.id=m.id JOIN sources parent ON parent.id=m.owner_turn
-    WHERE m.role='assistant' AND parent.id=? AND s.session=parent.session AND s.session!=?`);
+    WHERE m.role='assistant' AND m.native_entry IS NOT NULL AND parent.id=? AND s.session=parent.session AND s.session!=?`);
   const asking = /\?\s*$/u.test(question) || /^(?:what|which|when|where|who|how|remind|recall)\b/iu.test(question.trim());
+  const passages = new Map(matches.map(({ row, spans }) => [
+    row.id,
+    bestPassage(row.body, spans, surfaces, order, weights)
+  ]));
   for (const { row, spans } of matches) {
-    const p = bestPassage(row.body, spans, surfaces, order, weights);
+    const p = passages.get(row.id);
     if (!p) continue;
     const topicInPromise = !promise || row.lo !== null && row.hi !== null && spans.some((hit) => {
       const start = Buffer.byteLength(row.body.slice(0, hit.start));
@@ -1856,14 +1923,15 @@ function rankedSources(db, session, replies, role, promise, words, question) {
     const priorQuestion = /\?\s*$/u.test(row.body);
     if (topicInPromise)
       offer(row, { ...p, score: p.score - (priorQuestion && asking && role !== "user" ? 1.5 : 0) });
-    if (!replies || role === "user" || row.role !== "user" || !asking || !priorQuestion && role !== "assistant" || p.coverage < (role === "assistant" ? Math.min(2, order.size) : 2) || p.coverage * 2 < order.size)
+    if (row.archived || !replies || role === "user" || row.role !== "user" || !asking || !priorQuestion && role !== "assistant" || p.coverage < (role === "assistant" ? Math.min(2, order.size) : 2) || p.coverage * 2 < order.size)
       continue;
     const reply = linked.get(row.id, session);
     if (!reply || digest2(reply.body) !== reply.sha256) continue;
     const size = Buffer.byteLength(reply.body);
-    if (size <= 420) offer(reply, { start: 0, end: size, coverage: p.coverage, score: p.score + 0.1 });
-    else if (promise && reply.lo !== null && reply.hi !== null)
-      offer(reply, { start: reply.lo, end: reply.hi, coverage: p.coverage, score: p.score });
+    const ownMatch = passages.get(reply.id);
+    const bytes2 = Buffer.from(reply.body);
+    const excerpt = size <= 1024 ? { start: 0, end: size } : promise && reply.lo !== null && reply.hi !== null ? { start: reply.lo, end: reply.hi } : ownMatch ?? { start: 0, end: prefixEnd(bytes2, 840) };
+    offer(reply, { start: excerpt.start, end: excerpt.end, coverage: p.coverage, score: p.score + 0.1 });
   }
   return [...found.values()].sort((a, b) => b.passage.score - a.passage.score).slice(0, 8);
 }
@@ -2210,6 +2278,7 @@ function database(state, create) {
       CREATE TABLE IF NOT EXISTS citations (turn TEXT NOT NULL, number INTEGER NOT NULL, source TEXT NOT NULL, start INTEGER NOT NULL, end INTEGER NOT NULL, UNIQUE(turn,number));
       CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(body, content='sources', content_rowid='rowid', tokenize='porter unicode61');`);
     db.exec(`CREATE TABLE IF NOT EXISTS direct_answers(turn TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS imported_sources(id TEXT PRIMARY KEY,transcript TEXT NOT NULL,ordinal INTEGER NOT NULL,grant_generation TEXT NOT NULL,UNIQUE(transcript,ordinal));
       CREATE TABLE IF NOT EXISTS assistant_grant (singleton INTEGER PRIMARY KEY CHECK(singleton=1), generation TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS source_speakers (id TEXT PRIMARY KEY, role TEXT NOT NULL CHECK(role IN ('user','assistant')), owner_turn TEXT NOT NULL, native_entry TEXT, promise_start INTEGER, promise_end INTEGER);
       CREATE UNIQUE INDEX IF NOT EXISTS source_final ON source_speakers(owner_turn) WHERE role='assistant';
@@ -2242,7 +2311,7 @@ function decide(state, action) {
     db.exec("BEGIN IMMEDIATE");
     const current = consent(db);
     if (action === "erase") {
-      db.exec("DELETE FROM promise_index_versions; DELETE FROM direct_answers; DELETE FROM assistant_grant; DELETE FROM source_speakers; DELETE FROM citations; DELETE FROM sources; INSERT INTO search(search) VALUES('rebuild'); DELETE FROM consent");
+      db.exec("DELETE FROM imported_sources; DELETE FROM promise_index_versions; DELETE FROM direct_answers; DELETE FROM assistant_grant; DELETE FROM source_speakers; DELETE FROM citations; DELETE FROM sources; INSERT INTO search(search) VALUES('rebuild'); DELETE FROM consent");
     } else if (action === "approve" || action === "approve-replies") {
       if (current && current.device !== device) throw new Error("Device changed");
       if (!current?.enabled || action === "approve-replies" && !current.replies) {
@@ -2265,7 +2334,21 @@ function original2(state, id) {
     const owner = consent(db);
     if (!owner || owner.device !== profileDevice(state)) return;
     const row = db.prepare(`SELECT s.body,s.sha256,COALESCE(m.role,'user') AS role,COALESCE(m.owner_turn,s.id) AS owner_turn,m.native_entry FROM sources s LEFT JOIN source_speakers m ON m.id=s.id WHERE s.id=?`).get(id);
-    if (typeof row?.body === "string" && digest2(row.body) === row.sha256) return { id, role: row.role, ownerTurn: row.owner_turn, nativeEntry: row.native_entry, text: row.body, sha256: row.sha256 };
+    if (typeof row?.body !== "string" || digest2(row.body) !== row.sha256) return;
+    const archive = db.prepare("SELECT transcript,ordinal FROM imported_sources WHERE id=?").get(id);
+    if (archive) return {
+      id,
+      origin: "alfred_chat",
+      role: row.role === "assistant" ? "alfred" : "archive_owner",
+      authorRole: row.role,
+      transcript: archive.transcript,
+      ordinal: archive.ordinal,
+      ownerTurn: null,
+      nativeEntry: null,
+      text: row.body,
+      sha256: row.sha256
+    };
+    return { id, role: row.role, ownerTurn: row.owner_turn, nativeEntry: row.native_entry, text: row.body, sha256: row.sha256 };
   } finally {
     db.close();
   }
@@ -2300,7 +2383,40 @@ Source ⟨${number}⟩ ${source.id} bytes [${start},${end})`;
   }
   return render(source.lo, source.hi, false);
 }
-function speakerLabel(role) {
+function withRelations(db, turn, heading, quotes) {
+  if (!quotes.length) return;
+  let context = heading + quotes.join("\n");
+  if (quotes.length < 2) return context;
+  const links = db.prepare(`SELECT q.number AS question, a.number AS answer
+    FROM citations a JOIN source_speakers s ON s.id=a.source
+    JOIN citations q ON q.turn=a.turn AND q.source=s.owner_turn
+    WHERE a.turn=? AND s.role='assistant' AND s.native_entry IS NOT NULL ORDER BY a.number`).all(turn);
+  for (const link of links) {
+    const note = "\nEarlier question ⟨" + link.question + "⟩ received the assistant reply ⟨" + link.answer + "⟩.";
+    if (Buffer.byteLength(context + note) <= 2048) context += note;
+  }
+  return context;
+}
+function quoteText(role, id, number, bytes2, start, end, promise, archived = false) {
+  const complete = start === 0 && end === bytes2.length;
+  const label = complete ? promise ? " Complete original" : "" : " Excerpt; open the source for the complete original";
+  return speakerLabel(role, archived) + label + "\n- " + JSON.stringify(bytes2.subarray(start, end).toString()) + " ⟨" + number + "⟩\nSource ⟨" + number + "⟩ " + id + " bytes [" + start + "," + end + ")";
+}
+function ordinaryQuote(source, number, start, end, remaining) {
+  const bytes2 = Buffer.from(source.body);
+  let text2 = quoteText(source.role, source.id, number, bytes2, start, end, false, !!source.archived);
+  let cost = Buffer.byteLength(text2);
+  if (cost > remaining && number !== 1) return;
+  while (cost > remaining) {
+    end = prefixEnd(bytes2, Math.max(start, end - Math.max(1, Math.ceil((cost - remaining) / 6))));
+    if (end <= start) return;
+    text2 = quoteText(source.role, source.id, number, bytes2, start, end, false, !!source.archived);
+    cost = Buffer.byteLength(text2);
+  }
+  return { source: source.id, number, start, end, text: text2 };
+}
+function speakerLabel(role, archived = false) {
+  if (archived) return role === "assistant" ? "Alfred (imported chat) said:" : "User (imported Alfred chat) said:";
   return role === "assistant" ? "Assistant said (completion unverified):" : "User said:";
 }
 function insertSource(db, key, session, body, role, ownerTurn, native) {
@@ -2309,6 +2425,20 @@ function insertSource(db, key, session, body, role, ownerTurn, native) {
   db.prepare("INSERT INTO search(rowid,body) VALUES (?,?)").run(inserted.lastInsertRowid, body);
   const promise = promiseSpan(body);
   db.prepare("INSERT INTO source_speakers VALUES(?,?,?,?,?,?)").run(key, role, ownerTurn, native, promise?.start ?? null, promise?.end ?? null);
+}
+function importAlfredChat(state, generation, device, raw) {
+  const db = database(state, false);
+  if (!db) return;
+  try {
+    db.exec("BEGIN IMMEDIATE");
+    const grant = consent(db);
+    if (!grant?.enabled || !grant.replies || grant.generation !== generation || grant.device !== device || profileDevice(state) !== device) return;
+    const receipt2 = storeAlfredChat(db, raw, generation);
+    db.exec("COMMIT");
+    return receipt2;
+  } finally {
+    db.close();
+  }
 }
 function saveReply(state, generation, device, session, ownerTurn, entry, body) {
   const db = database(state, false);
@@ -2339,24 +2469,20 @@ function localTurn(state, arrived, device, session, key, body) {
     const existing = db.prepare("SELECT sha256 FROM sources WHERE id=?").get(key);
     if (existing) {
       if (existing.sha256 !== digest2(body)) return;
-      const rows = db.prepare(`SELECT c.number,c.source,c.start,c.end,s.body,s.sha256,COALESCE(m.role,'user') AS role FROM citations c
-        JOIN sources s ON s.id=c.source LEFT JOIN source_speakers m ON m.id=s.id WHERE c.turn=? AND (? OR COALESCE(m.role,'user')='user') ORDER BY c.number`).all(key, current.replies);
+      const rows = db.prepare(`SELECT c.number,c.source,c.start,c.end,s.body,s.sha256,COALESCE(m.role,'user') AS role,a.id AS archived FROM citations c
+        LEFT JOIN imported_sources a ON a.id=c.source JOIN sources s ON s.id=c.source LEFT JOIN source_speakers m ON m.id=s.id WHERE c.turn=? AND (? OR COALESCE(m.role,'user')='user') AND (a.id IS NULL OR (a.grant_generation=? AND ?)) ORDER BY c.number`).all(key, current.replies, current.generation, current.replies);
       const quotes2 = rows.flatMap((r) => {
         if (typeof r.body !== "string" || digest2(r.body) !== r.sha256) return [];
-        const passage = Buffer.from(r.body).subarray(Number(r.start), Number(r.end)).toString("utf8");
-        const label = promise ? Number(r.start) === 0 && Number(r.end) === Buffer.byteLength(r.body) ? " Complete original" : " Excerpt; open the source for the complete original" : "";
-        return [`${speakerLabel(r.role)}${label}
-- ${JSON.stringify(passage)} ⟨${r.number}⟩
-Source ⟨${r.number}⟩ ${r.source} bytes [${r.start},${r.end})`];
+        return [quoteText(r.role, String(r.source), Number(r.number), Buffer.from(r.body), Number(r.start), Number(r.end), promise, !!r.archived)];
       });
-      return quotes2.length ? heading + quotes2.join("\n") : void 0;
+      return withRelations(db, key, heading, quotes2);
     }
     if (promise) upgradePromiseSpans(db, !!current.replies);
     const words = direct ? [] : topics ?? queryTerms(body.slice(0, 2048), promise);
     const generic = promise && words.length === 0;
     const recent = generic ? db.prepare(`SELECT s.id,s.body,s.sha256,m.role,m.promise_start AS lo,m.promise_end AS hi
       FROM sources s JOIN source_speakers m ON m.id=s.id
-      WHERE s.session!=? AND (? OR m.role='user') AND m.role=? AND m.promise_start IS NOT NULL
+      WHERE s.session!=? AND NOT EXISTS (SELECT 1 FROM imported_sources a WHERE a.id=s.id) AND (? OR m.role='user') AND m.role=? AND m.promise_start IS NOT NULL
       ORDER BY s.rowid DESC LIMIT 3`).all(session, current.replies, speaker) : [];
     const choices = generic ? recent.map((source) => ({ source, passage: { start: source.lo, end: source.hi } })) : rankedSources(db, session, current.replies, speaker, promise, words, body);
     const quotes = [];
@@ -2365,9 +2491,8 @@ Source ⟨${r.number}⟩ ${r.source} bytes [${r.start},${r.end})`];
       if (quotes.length === 3) break;
       const number = quotes.length + 1;
       const { start, end } = passage;
-      const item = promise ? promiseQuote({ ...source, lo: source.lo, hi: source.hi }, number, 2048 - Buffer.byteLength(heading) - bytes2 - 1) : { source: source.id, number, start, end, text: `${speakerLabel(source.role)}
-- ${JSON.stringify(Buffer.from(source.body).subarray(start, end).toString())} ⟨${number}⟩
-Source ⟨${number}⟩ ${source.id} bytes [${start},${end})` };
+      const remaining = 2048 - Buffer.byteLength(heading) - bytes2 - 1;
+      const item = promise ? promiseQuote({ ...source, lo: source.lo, hi: source.hi }, number, remaining) : ordinaryQuote(source, number, start, end, remaining);
       if (!item) continue;
       if (bytes2 + Buffer.byteLength(item.text) + 1 > 2048 - Buffer.byteLength(heading)) continue;
       quotes.push(item.text);
@@ -2376,7 +2501,7 @@ Source ⟨${number}⟩ ${source.id} bytes [${start},${end})` };
     }
     insertSource(db, key, session, body, "user", key, null);
     db.exec("COMMIT");
-    if (quotes.length) return heading + quotes.join("\n");
+    return withRelations(db, key, heading, quotes);
   } finally {
     db.close();
   }
@@ -2424,23 +2549,27 @@ function directPastReply(state, generation, device, session, key, body, topic) {
     const approval = consent(db);
     if (!approval?.enabled || !approval.replies || approval.generation !== generation || approval.device !== device || profileDevice(state) !== device) return;
     const saved = db.prepare("SELECT session,sha256 FROM sources WHERE id=?").get(key);
-    let reply;
+    let reply, end;
     if (saved) {
       if (saved.session !== session || saved.sha256 !== digest2(body)) return;
       const previous = db.prepare(`SELECT s.id,s.body,s.sha256,c.start,c.end FROM direct_answers a JOIN citations c ON c.turn=a.turn
         JOIN sources s ON s.id=c.source JOIN source_speakers m ON m.id=s.id
         WHERE a.turn=? AND c.number=1 AND m.role='assistant' AND m.native_entry IS NOT NULL AND s.session!=?`).get(key, session);
-      if (typeof previous?.id !== "string" || typeof previous.body !== "string" || digest2(previous.body) !== previous.sha256 || previous.start !== 0 || previous.end !== Buffer.byteLength(previous.body) || Number(previous.end) > 420) return;
+      if (typeof previous?.id !== "string" || typeof previous.body !== "string" || digest2(previous.body) !== previous.sha256 || previous.start !== 0 || previous.end !== prefixEnd(Buffer.from(previous.body), 4096)) return;
       reply = { id: previous.id, text: previous.body };
+      end = Number(previous.end);
     } else {
       reply = uniquePastReply(db, topic, session);
       if (!reply) return;
+      end = prefixEnd(Buffer.from(reply.text), 4096);
       insertSource(db, key, session, body, "user", key, null);
-      db.prepare("INSERT INTO citations VALUES(?,?,?,?,?)").run(key, 1, reply.id, 0, Buffer.byteLength(reply.text));
+      db.prepare("INSERT INTO citations VALUES(?,?,?,?,?)").run(key, 1, reply.id, 0, end);
       db.prepare("INSERT INTO direct_answers VALUES(?)").run(key);
     }
     db.exec("COMMIT");
-    return renderOriginal("Assistant · Earlier reply", reply.id, 1, 0, Buffer.byteLength(reply.text), reply.text, true);
+    const bytes2 = Buffer.from(reply.text);
+    const shown = renderOriginal("Assistant · Earlier reply", reply.id, 1, 0, end, bytes2.subarray(0, end).toString(), end === bytes2.length);
+    return end === bytes2.length ? shown : shown + "\nOpen this source in Brain memory in the dashboard for the complete original.";
   } finally {
     db.close();
   }
@@ -2548,10 +2677,13 @@ var index_default = {
       try {
         const id = client?.connId, action = params.action;
         const device = profileDevice(state());
-        if (!id || !device || action !== "approve" && action !== "approve-replies" && action !== "disable" && action !== "erase" || (action === "approve" || action === "approve-replies") && (readBinding(state()) || workspaceOffer().invited)) throw new Error();
+        const local = localStatus(state());
+        const fileSha = typeof params.fileSha === "string" ? params.fileSha : void 0;
+        if (action === "import-alfred" && (!local?.enabled || !local.replies || local.device !== device || !fileSha || !/^[0-9a-f]{64}$/u.test(fileSha) || readBinding(state()))) throw new Error();
+        if (!id || !device || action !== "approve" && action !== "approve-replies" && action !== "disable" && action !== "erase" && action !== "import-alfred" || (action === "approve" || action === "approve-replies") && (readBinding(state()) || workspaceOffer().invited)) throw new Error();
         if (reviews.size >= 64) reviews.delete(reviews.keys().next().value);
         const nonce = randomBytes2(32).toString("base64url");
-        reviews.set(id, { nonce, action, expiry: Date.now() + 3e5, device, generation: localStatus(state())?.generation });
+        reviews.set(id, { nonce, action, fileSha, expiry: Date.now() + 3e5, device, generation: local?.generation });
         respond(true, { nonce });
       } catch {
         respond(true, {});
@@ -2564,6 +2696,14 @@ var index_default = {
         reviews.delete(id);
         if (review.expiry < Date.now() || review.device !== profileDevice(state()) || review.generation !== localStatus(state())?.generation || (review.action === "approve" || review.action === "approve-replies") && (readBinding(state()) || workspaceOffer().invited)) throw new Error();
         assertHandlerCurrent?.();
+        if (review.action === "import-alfred") {
+          const raw = params.file;
+          if (typeof raw !== "string" || Buffer.byteLength(raw) > MAX_CHAT_BYTES || digest2(raw) !== review.fileSha || !review.generation || readBinding(state())) throw new Error();
+          const receipt2 = importAlfredChat(state(), review.generation, review.device, raw);
+          if (!receipt2) throw new Error();
+          respond(true, { changed: true, ...receipt2 });
+          return;
+        }
         decide(state(), review.action);
         if (review.action === "approve" || review.action === "approve-replies") enrollment.stayLocal();
         respond(true, { changed: true });

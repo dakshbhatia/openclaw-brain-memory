@@ -7,20 +7,33 @@ Brain gives a personal OpenClaw TUI cited recall across chats. On a new profile,
 Run this in the personal OpenClaw profile that will use Brain. OpenClaw asks you to review the source and its conversation-read capability.
 
 ```sh
-openclaw plugins install git:github.com/dakshbhatia/openclaw-brain-memory@v0.6.1
+openclaw plugins install git:github.com/dakshbhatia/openclaw-brain-memory@v0.7.0
 ```
 
-The [release](https://github.com/dakshbhatia/openclaw-brain-memory/releases/tag/v0.6.1) also includes a downloadable plugin archive and checksum.
+The [release](https://github.com/dakshbhatia/openclaw-brain-memory/releases/tag/v0.7.0) also includes a downloadable plugin archive and checksum.
 
 The Gateway activates the installed plugin when it starts. To check the loaded version and hooks, run `openclaw plugins inspect brain-memory --runtime --json`.
 
 ## Use local memory
 
-In the owner dashboard, click **Add Brain**, review the local storage and model access, and click **Approve**. In the paired personal TUI, say something you want to use later. After the assistant makes a commitment, enter `/new` and ask **what did you say you’d do?** For this direct request Brain displays the most recent matching Original with its speaker and source in the TUI. OpenClaw can deliver the saved quote without calling a model. A separate question about what you promised looks up your own words. To revisit a short answer, ask “What did you say about the lantern ferry pickup?” using the topic from your own earlier question. When one saved question matches and has a verified short reply, Brain quotes that reply with its citation.
+In the owner dashboard, click **Add Brain**, review the local storage and model access, and click **Approve**. In the paired personal TUI, say something you want to use later. After the assistant makes a commitment, enter `/new` and ask **what did you say you’d do?** For this direct request Brain displays the most recent matching Original with its speaker and source in the TUI. OpenClaw can deliver the saved quote without calling a model. A separate question about what you promised looks up your own words. To revisit an earlier answer, ask “What did you say about the lantern ferry pickup?” using the topic from your own earlier question. When one saved question matches and has a verified reply, Brain quotes the reply or a cited excerpt. Open the Original to see the complete text.
 
 Profiles with an earlier user-only approval can review the expanded permission in the dashboard. Assistant capture begins after approval. A quoted commitment records what was said.
 
 Open **Brain memory** in the dashboard to view cited source text and its UTF-8 byte range. **Disable memory** stops capture and recall. **Erase local memory** deletes the plugin’s retained sources and switches memory off. OpenClaw manages its own chat history independently. Group chats, forwarded messages and unattended runs are excluded.
+
+## Recall an Alfred conversation
+
+Open **Brain memory → Import an Alfred chat**. Select a JSON file containing your conversation with Alfred. Review its name, message count, speakers and model access, then click **Import chat**. Use an array with a `role` and a text `content` for each message.
+
+```json
+[
+  {"role": "user", "content": "Which lantern should we bring?"},
+  {"role": "assistant", "content": "Bring the saffron lantern."}
+]
+```
+
+A citation opens the exact imported words and identifies you or Alfred as the speaker. Future personal chats can send relevant excerpts to your configured model. Disabling memory stops recall. If you enable it again, select the file again to restore its recall permission. Erasing memory removes the retained import. The dashboard accepts up to 2,000 messages or 2 MiB per file.
 
 ## Connect your workspace
 

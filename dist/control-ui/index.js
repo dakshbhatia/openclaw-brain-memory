@@ -112,6 +112,45 @@ var control_ui_default = {
             box.append(description("Reopen the dashboard from this profile to review local memory."), button("Close", close));
           }
         }
+        function chooseChat() {
+          const box = modal("Import an Alfred chat", "Choose a JSON array of text messages with role and content fields. User messages must be yours and assistant replies must be Alfred’s.");
+          const input = document.createElement("input");
+          input.type = "file";
+          input.accept = ".json,application/json";
+          input.setAttribute("aria-label", "Alfred chat JSON");
+          const notice = description("");
+          box.append(input, notice, button("Cancel", close));
+          input.addEventListener("change", async () => {
+            const file = input.files?.[0];
+            if (!file) return;
+            try {
+              if (file.size > 2 * 1024 * 1024) throw new Error();
+              const raw = await file.text(), messages = JSON.parse(raw);
+              if (!Array.isArray(messages) || !messages.length || messages.length > 2e3 || !messages.every((m) => m && Object.keys(m).length === 2 && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")) throw new Error();
+              const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw)));
+              const fileSha = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+              if (!active() || box !== dialog) return;
+              const reviewBox = modal("Import this conversation?", `${file.name} contains ${messages.length} messages. Brain will save this file’s text in this Gateway profile. Future personal chats may send relevant passages to your configured model. The Original will identify the speaker as you or Alfred in an imported chat.`);
+              const { nonce } = await host.request("brain-memory.review", { action: "import-alfred", fileSha });
+              if (!nonce || !active() || reviewBox !== dialog) return;
+              const accept = button("Import chat", async () => {
+                accept.disabled = true;
+                try {
+                  const result = await host.request("brain-memory.change", { action: "import-alfred", nonce, file: raw });
+                  if (!result.changed) throw new Error();
+                  const done = modal("Chat imported", `${result.added} new messages saved from ${result.count} reviewed. Already saved messages can be recalled again under this approval.`);
+                  done.append(button("Done", close));
+                  changes.dispatchEvent(new Event("change"));
+                } catch {
+                  reviewBox.append(description("Import could not be confirmed. Reopen Brain memory to review the file again."));
+                }
+              });
+              reviewBox.append(accept, button("Cancel", close));
+            } catch {
+              notice.textContent = "Choose a valid JSON chat of up to 2 MiB and 2000 messages.";
+            }
+          });
+        }
         async function sources() {
           const box = modal("Saved sources", "Open a recent citation to see its retained original and UTF-8 byte range.");
           const result = document.createElement("pre");
@@ -124,7 +163,7 @@ var control_ui_default = {
             for (const item of items ?? []) list.append(button(`⟨${item.number}⟩ · ${item.question} · bytes [${item.start},${item.end})`, async () => {
               try {
                 const source = await host.request("brain-memory.source", { id: item.source });
-                result.textContent = source.text && source.sha256 ? `${source.role === "assistant" ? "Assistant" : "User"}
+                result.textContent = source.text && source.sha256 ? `${source.role === "alfred" ? "Alfred (imported chat)" : source.role === "archive_owner" ? "User (imported Alfred chat)" : source.role === "assistant" ? "Assistant" : "User"}
 ${source.text}
 
 Source ${item.source}
@@ -163,6 +202,7 @@ SHA-256 ${source.sha256}` : "Source unavailable.";
               if (header2) panel.append(button("Local memory is on", () => void review("disable", status)));
               else {
                 panel.append(description(status.replies ? "Local memory saves your messages and the assistant’s final replies." : "Local memory saves your messages."));
+                if (status.replies) panel.append(button("Import an Alfred chat", chooseChat));
                 if (!status.replies) panel.append(button("Include assistant replies", () => void review("approve-replies", status)));
                 panel.append(button("Disable memory", () => void review("disable", status)));
               }
