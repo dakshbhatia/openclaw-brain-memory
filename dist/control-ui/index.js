@@ -83,7 +83,7 @@ var control_ui_default = {
         async function review(action, status) {
           if (!active()) return;
           const copy = {
-            "approve-replies": [status.local ? "Include assistant replies?" : "Add local Brain memory", "Save your new direct messages and the assistant’s visible final replies from this profile’s paired personal TUI on this device. Each source identifies who said it. A promise records what was said; it does not confirm completion. In future personal chats, OpenClaw sends relevant quoted passages to the model configured for that chat. Recognized secrets are redacted. You can disable recall and saving, or erase the saved copies in Brain memory.", "Approve"],
+            "approve-replies": [status.local ? "Include assistant replies?" : "Add local Brain memory", "Save your new direct messages and the assistant’s visible final replies from this profile’s paired personal TUI on this device. Each source identifies who said it. A promise records what was said; it does not confirm completion. Your OpenClaw model and any fallback model you configure may receive relevant quoted passages in future personal chats. Recognized secrets are redacted. You can disable recall and saving, or erase the saved copies in Brain memory.", "Approve"],
             disable: ["Disable local memory?", "This stops saving and recall. Your saved sources stay on this device until you erase them.", "Disable"],
             erase: ["Erase local memory?", "This deletes the saved Brain sources and search index on this device and turns local memory off. OpenClaw keeps its own chat history.", "Erase"]
           }[action];
@@ -130,7 +130,7 @@ var control_ui_default = {
               const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw)));
               const fileSha = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
               if (!active() || box !== dialog) return;
-              const reviewBox = modal("Import this conversation?", `${file.name} contains ${messages.length} messages. Brain will save this file’s text in this Gateway profile. Future personal chats may send relevant passages to your configured model. The Original will identify the speaker as you or Alfred in an imported chat.`);
+              const reviewBox = modal("Import this conversation?", `${file.name} contains ${messages.length} messages. Brain will save this file’s text in this Gateway profile. Your configured OpenClaw model and any fallback model may receive relevant passages in future personal chats. The Original will identify the speaker as you or Alfred in an imported chat.`);
               const { nonce } = await host.request("brain-memory.review", { action: "import-alfred", fileSha });
               if (!nonce || !active() || reviewBox !== dialog) return;
               const accept = button("Import chat", async () => {

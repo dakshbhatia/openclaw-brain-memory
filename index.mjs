@@ -3168,6 +3168,7 @@ var index_default = {
     function admittedTurn(prompt, ctx) {
       if (!ctx.runId) return;
       const arrival = admissions.get(ctx.runId);
+      if (arrival?.retry && (ctx.requesterDeviceId !== arrival.retry.device || ctx.sessionId !== arrival.retry.sessionId)) return;
       if (!arrival?.direct || !ctx.requesterDeviceId || ctx.trigger !== "user" || ctx.agentId !== "main" || ctx.channel !== "webchat" || ctx.messageProvider !== "webchat" || ctx.chatId !== arrival.session || ctx.sessionKey !== arrival.session || ctx.jobId || ctx.execRequestOwners?.length || ctx.inputProvenance && ctx.inputProvenance.kind !== "external_user" || typeof prompt !== "string" || digest2(prompt) !== arrival.hash) return;
       return arrival;
     }
@@ -3210,6 +3211,13 @@ var index_default = {
           if (binding) return;
           ctx.hookInvocation.assertActive();
           const key = digest2(JSON.stringify([ctx.requesterDeviceId, arrival.session, ctx.runId]));
+          if (arrival.retry) {
+            const grant = localStatus(state());
+            if (grant?.enabled && grant.replies && grant.generation === arrival.generation && grant.device === ctx.requesterDeviceId && profileDevice(state()) === ctx.requesterDeviceId) {
+              arrival.reply = { key, device: ctx.requesterDeviceId, context: void 0 };
+            }
+            return;
+          }
           const context2 = localTurn(state(), arrival.generation, ctx.requesterDeviceId, arrival.session, key, cleanPrompt(prompt));
           if (localStatus(state())?.replies) arrival.reply = { key, device: ctx.requesterDeviceId, context: context2 };
           if (context2) return { prependContext: context2 };
@@ -3256,12 +3264,24 @@ var index_default = {
         }
       }
     }, { timeoutMs: 8500 });
+    api.on("llm_input", (event, ctx) => {
+      if (!ctx.runId || event.runId !== ctx.runId) return;
+      const arrival = admissions.get(ctx.runId);
+      const retry = arrival?.retry;
+      const reply = arrival?.reply;
+      if (!retry?.primaryContext || !reply || ctx.requesterDeviceId !== retry.device || ctx.sessionKey !== arrival.session || event.sessionId !== retry.sessionId || ctx.sessionId !== retry.sessionId || ctx.agentId !== "main" || ctx.trigger !== "user" || ctx.channel !== "webchat" || ctx.jobId || ctx.execRequestOwners?.length || ctx.inputProvenance && ctx.inputProvenance.kind !== "external_user" || typeof event.prompt !== "string" || !event.provider || !event.model) return;
+      reply.modelBoundary = { provider: event.provider, model: event.model };
+      reply.context = event.prompt.includes(retry.primaryContext) ? retry.primaryContext : void 0;
+    });
     api.on("agent_end", (event, ctx) => {
       if (!ctx.runId) return;
       const arrival = admissions.get(ctx.runId);
+      const anchor = ctx.completedTurn;
+      if (arrival?.retry) {
+        if (!arrival.reply || ctx.requesterDeviceId !== arrival.retry.device || ctx.sessionId !== arrival.retry.sessionId || anchor && arrival.retry.failedEntries.has(anchor.entryId)) return;
+      }
       admissions.delete(ctx.runId);
       if (!arrival?.reply || !arrival.generation || !event.success || event.error || event.runId && event.runId !== ctx.runId || ctx.sessionKey !== arrival.session || ctx.requesterDeviceId && ctx.requesterDeviceId !== arrival.reply.device || ctx.agentId && ctx.agentId !== "main" || ctx.channel && ctx.channel !== "webchat" || ctx.trigger && ctx.trigger !== "user" || ctx.jobId || ctx.execRequestOwners?.length || ctx.inputProvenance && ctx.inputProvenance.kind !== "external_user") return;
-      const anchor = ctx.completedTurn;
       if (!anchor?.entryId || !anchor.sessionId || ctx.sessionId && ctx.sessionId !== anchor.sessionId) return;
       const messages2 = event.messages;
       if (!Array.isArray(messages2) || messages2.length < 2) return;
@@ -3277,7 +3297,18 @@ var index_default = {
       const content = currentUser.content;
       const userText = typeof content === "string" ? content : Array.isArray(content) && content.length === 1 && content[0]?.type === "text" && typeof content[0].text === "string" ? content[0].text : void 0;
       if (!userText || digest2(userText) !== arrival.hash) return;
-      const text2 = visibleReply(messages2.at(-1));
+      const terminal = messages2.at(-1);
+      if (terminal?.role === "assistant" && terminal.stopReason === "error" && terminal.provider && terminal.provider !== "openclaw" && terminal.model !== "delivery-mirror" && Array.isArray(terminal.content) && terminal.content.length === 0 && ctx.requesterDeviceId === arrival.reply.device && ctx.sessionId === anchor.sessionId) {
+        const retry = arrival.retry ?? { device: ctx.requesterDeviceId, sessionId: anchor.sessionId, failedEntries: /* @__PURE__ */ new Set(), primaryContext: arrival.reply.context };
+        if (retry.failedEntries.size >= 8) return;
+        retry.failedEntries.add(anchor.entryId);
+        arrival.retry = retry;
+        delete arrival.reply;
+        admissions.set(ctx.runId, arrival);
+        return;
+      }
+      if (arrival.retry?.primaryContext && (!arrival.reply.modelBoundary || terminal?.provider !== arrival.reply.modelBoundary.provider || terminal?.model !== arrival.reply.modelBoundary.model)) return;
+      const text2 = visibleReply(terminal);
       if (!text2) return;
       try {
         if (readBinding(state())) return;
