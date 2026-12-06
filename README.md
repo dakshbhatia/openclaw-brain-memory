@@ -16,6 +16,8 @@ The Gateway activates the installed plugin when it starts. To check the loaded v
 
 ## Use local memory
 
+You can paste a complete saved message in quotation marks and ask about it. Brain supplies matching Originals and their recorded senders to OpenClaw’s normal answer model. A sender can quote someone else.
+
 Ask who wrote a complete saved message to see its recorded sender. Add “Speaker only” for just the label. Brain uses the current profile’s authorized sources and checks for conflicting senders.
 
 In the owner dashboard, click **Add Brain**, review the local storage and model access, and click **Approve**. In the paired personal TUI, say something you want to use later. After the assistant makes a commitment, enter `/new` and ask **what did you say you’d do?** For this direct request Brain displays the most recent matching Original with its speaker and source in the TUI. OpenClaw can deliver the saved quote without calling a model. A separate question about what you promised looks up your own words. To revisit an earlier answer, ask “What did you say about the lantern ferry pickup?” using the topic from your own earlier question. When one saved question matches and has a verified reply, Brain quotes the reply or a cited excerpt. Open the Original to see the complete text.
