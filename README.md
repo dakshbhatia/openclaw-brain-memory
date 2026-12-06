@@ -1,31 +1,48 @@
 # Brain Memory for OpenClaw
 
-Brain gives a personal OpenClaw TUI cited recall across chats. After you approve your workspace connection, the Gateway saves your direct messages and retrieves earlier statements for the next conversation. The plugin uses Brain’s HTTP API inside the Gateway and requires OpenClaw 2026.12.3 or later.
+Brain gives a personal OpenClaw TUI cited recall across chats. On a new profile, the TypeScript plugin keeps memory on the computer running your Gateway. After you approve, it saves eligible direct user messages and visible final assistant replies with their speaker. Later chats can quote the saved Original. Requires OpenClaw 2026.12.3 or later.
 
 ## Install
 
 Run this in the personal OpenClaw profile that will use Brain. OpenClaw asks you to review the source and its conversation-read capability.
 
 ```sh
-openclaw plugins install git:github.com/dakshbhatia/openclaw-brain-memory@v0.3.0
+openclaw plugins install git:github.com/dakshbhatia/openclaw-brain-memory@v0.8.2
 ```
 
-For a digest-pinned installation, download the [0.3.0 archive](https://github.com/dakshbhatia/openclaw-brain-memory/releases/download/v0.3.0/brain-memory-0.3.0.tgz) and run:
-
-```sh
-printf '%s  %s\n' bae92da3e3cbc7555c0167a51fa555d12a286b7199ef7aa8171475c5d4117efb brain-memory-0.3.0.tgz |
-  shasum -a 256 -c - &&
-  openclaw plugins install npm-pack:./brain-memory-0.3.0.tgz
-```
+The [release](https://github.com/dakshbhatia/openclaw-brain-memory/releases/tag/v0.8.2) also includes a downloadable plugin archive and checksum.
 
 The Gateway activates the installed plugin when it starts. To check the loaded version and hooks, run `openclaw plugins inspect brain-memory --runtime --json`.
 
+## Use local memory
+
+You can paste a complete saved message in quotation marks and ask about it. Brain supplies matching Originals and their recorded senders to OpenClaw’s normal answer model. A sender can quote someone else.
+
+Ask who wrote a complete saved message to see its recorded sender. Add “Speaker only” for just the label. Brain uses the current profile’s authorized sources and checks for conflicting senders.
+
+In the owner dashboard, click **Add Brain**, review the local storage and model access, and click **Approve**. In the paired personal TUI, say something you want to use later. After the assistant makes a commitment, enter `/new` and ask **what did you say you’d do?** For this direct request Brain displays the most recent matching Original with its speaker and source in the TUI. OpenClaw can deliver the saved quote without calling a model. A separate question about what you promised looks up your own words. To revisit an earlier answer, ask “What did you say about the lantern ferry pickup?” using the topic from your own earlier question. When one saved question matches and has a verified reply, Brain quotes the reply or a cited excerpt. Open the Original to see the complete text.
+
+Profiles with an earlier user-only approval can review the expanded permission in the dashboard. Assistant capture begins after approval. A quoted commitment records what was said.
+
+Open **Brain memory** in the dashboard to view cited source text and its UTF-8 byte range. **Disable memory** stops capture and recall. **Erase local memory** deletes the plugin’s retained sources and switches memory off. OpenClaw manages its own chat history independently. Group chats, forwarded messages and unattended runs are excluded.
+
+## Recall an Alfred conversation
+
+Open **Brain memory → Import an Alfred chat**. Select a JSON file containing your conversation with Alfred. Review its name, message count, speakers and model access, then click **Import chat**. Use an array with a `role` and a text `content` for each message.
+
+```json
+[
+  {"role": "user", "content": "Which lantern should we bring?"},
+  {"role": "assistant", "content": "Bring the saffron lantern."}
+]
+```
+
+A citation opens the exact imported words and identifies you or Alfred as the speaker. Future personal chats can send relevant excerpts to your configured model. Disabling memory stops recall. If you enable it again, select the file again to restore its recall permission. Erasing memory removes the retained import. The dashboard accepts up to 2,000 messages or 2 MiB per file.
+
 ## Connect your workspace
 
-Your workspace operator provisions a private invitation for this personal OpenClaw profile. In the OpenClaw dashboard, click **Add Brain**, review the exact workspace and scope, then click **Approve**. You can also open the invitation supplied by your operator. The **Brain memory** page and the personal TUI command `/brain` show connection status.
-
-Tell your agent a preference, start a fresh personal TUI chat with `/new`, and ask about it. The plugin binds the grant to the local primary device. Group chats, forwarded messages and unattended runs remain outside this integration. Your configured model receives relevant cited context for an eligible turn.
+For hosted memory, your workspace operator provisions a private invitation for the installation, person and project. The host receives its scoped credential after you approve that connection. An existing hosted setup continues using its approved workspace.
 
 The default pairing issuer is `https://brain.new`. For a separate workspace issuer, an administrator can set `BRAIN_PAIRING_ISSUER` in the Gateway environment before starting it. The issuer must use HTTPS, with loopback HTTP on `127.0.0.1` supported for local previews. Owner-only files hold the device binding and scoped credential.
 
-[Brain](https://brain.new) · [OpenClaw plugin installation](https://docs.openclaw.ai/cli/plugins/install)
+[Brain setup and privacy guide](https://brain.new/integrations/openclaw/) · [OpenClaw plugin installation](https://docs.openclaw.ai/cli/plugins/install)

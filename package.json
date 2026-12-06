@@ -1,6 +1,6 @@
 {
   "name": "brain-memory",
-  "version": "0.3.0",
+  "version": "0.8.2",
   "type": "module",
   "openclaw": {
     "extensions": [
@@ -19,5 +19,5 @@
     "openclaw.plugin.json"
   ],
   "description": "OpenClaw memory with cited recall across personal TUI sessions.",
-  "homepage": "https://brain.new"
+  "homepage": "https://brain.new/integrations/openclaw/"
 }
