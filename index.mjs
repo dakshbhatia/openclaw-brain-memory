@@ -1176,8 +1176,8 @@ function boundClient(binding) {
     if (Object.keys(data).sort().join(",") === "brain_id,connection_id,credential,origin") {
       source = { BRAIN_API_BASE_URL: data.origin, BRAIN_API_KEY: data.credential };
     } else {
-      const fields = ["BRAIN_API_BASE_URL", "BRAIN_API_KEY", "BRAIN_PERSON", "BRAIN_PROJECT"];
-      if (Object.keys(data).some((k) => !fields.includes(k))) throw new Error("Invalid Brain connection");
+      const fields2 = ["BRAIN_API_BASE_URL", "BRAIN_API_KEY", "BRAIN_PERSON", "BRAIN_PROJECT"];
+      if (Object.keys(data).some((k) => !fields2.includes(k))) throw new Error("Invalid Brain connection");
       source = data;
     }
   }
@@ -1820,14 +1820,15 @@ function classifyPromise(question) {
 // src/commitment.ts
 var future = new RegExp("^(?:(?:yes|sure|okay|ok|absolutely|of course)[,!:—–-]\\s*)?(?:i(?:['’]ll| will|(?:['’]m| am) going to)|i (?:promise|plan|intend|commit) to)\\s+(?!not\\b|never\\b)\\p{L}", "iu");
 var introduction = /\b(?:examples?|dialogue|sample|quoted text|quotation|said|wrote|replied|reported|stated|quoted)\b[^.!?]*:\s*$/iu;
-function promiseSpan(text2) {
-  let fence = "", closingQuote = "", example = false;
+function promiseSpan(text2, keepIntroducedParagraph = false) {
+  let fence = "", closingQuote = "", example = false, waitingForBody = false;
   for (const line of text2.matchAll(/[^\r\n]*(?:\r\n|[\r\n]|$)/gu)) {
     const body = line[0].trimEnd();
     if (!body) {
-      example = false;
+      if (!waitingForBody) example = false;
       continue;
     }
+    waitingForBody = false;
     const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(body);
     if (marker && !closingQuote) {
       if (!fence) fence = marker[1];
@@ -1847,6 +1848,7 @@ function promiseSpan(text2) {
     }
     if (introduction.test(prose)) {
       example = true;
+      waitingForBody = keepIntroducedParagraph;
       continue;
     }
     if (example || /\b(?:examples?|dialogue|sample|said|wrote|replied|reported|stated|quoted)\s*:\s*\S/iu.test(prose)) continue;
@@ -1900,6 +1902,131 @@ function recallIntent(text2) {
 function directPromiseSpeaker(text2) {
   const intent = classifyPromise(text2);
   return intent?.mode === "direct" ? intent.speaker : void 0;
+}
+
+// src/direct-layout.ts
+var paragraph = /:\s*(?:\r\n|\r(?!\n)|\n)[ \t]*(?:\r\n|\r(?!\n)|\n)/u;
+var entireStrong = /^(\*\*|__)(\S[^\n\r]*?)\1$/u;
+var requestForOwnAction = /^(?:(?:please )?(?:tell me|say|specify|choose|identify)\s+)?(?:what|which)\s+(?:(?:[\p{L}-]+\s+){0,4}(?:you (?:will|plan to|intend to)|will you)\s+(?:personally\s+)?(?:do|take|undertake|handle|tackle|carry out|work on)\b)(?:[\p{L}\p{N} ,'-]*[?.!]?)$/iu;
+var writingTask = /\b(?:quote|repeat|rewrite|translate|example|sample|script|character|impersonate|roleplay|relay|pretend)\b/iu;
+var questionable = /\b(?:if|unless|maybe|probably|perhaps|possibly|not|never|supposed to|expected to)\b|(?:,|[—–])\s*(?:(?:said|wrote|replied|reported|stated)\b|[\p{L}]+\s+(?:said|replied|wrote)\b)/iu;
+function directLayoutSpan(row) {
+  if (digest2(row.body) !== row.sha256) return;
+  if (row.lo !== null && row.hi !== null) {
+    return paragraph.test(row.body) ? promiseSpan(row.body, true) : { start: row.lo, end: row.hi };
+  }
+  const bold = entireStrong.exec(row.body);
+  if (row.role !== "assistant" || !row.native_entry || !bold || bold[0] !== row.body || row.body.length > 420 || !row.parent || digest2(row.parent) !== row.parent_hash || !requestForOwnAction.test(row.parent.trim()) || writingTask.test(row.parent))
+    return;
+  const inner = bold[2];
+  if (inner.includes(bold[1]) || questionable.test(inner)) return;
+  const span = promiseSpan(inner);
+  if (!span || span.start !== 0 || span.end !== Buffer.byteLength(inner)) return;
+  const margin = Buffer.byteLength(bold[1]);
+  return { start: margin, end: margin + span.end };
+}
+var fields = `SELECT s.id,s.body,s.sha256,m.role,m.promise_start AS lo,m.promise_end AS hi,
+  m.native_entry,p.body AS parent,p.sha256 AS parent_hash FROM sources s JOIN source_speakers m ON m.id=s.id
+  LEFT JOIN source_speakers a ON a.id=m.owner_turn AND a.role='user' AND a.id=a.owner_turn AND a.native_entry IS NULL
+  LEFT JOIN sources p ON m.role='assistant' AND p.id=a.id AND p.session=s.session
+    AND NOT EXISTS(SELECT 1 FROM imported_sources n WHERE n.id=p.id)
+  WHERE NOT EXISTS(SELECT 1 FROM imported_sources i WHERE i.id=s.id)`;
+function directLayoutSources(db, session, replies, speaker) {
+  const picked = [];
+  const rows = db.prepare(
+    fields + ` AND s.session!=? AND (? OR m.role='user') AND m.role=? AND
+    (m.promise_start IS NOT NULL OR (m.role='assistant' AND substr(s.body,1,2) IN ('**','__')))
+    ORDER BY s.rowid DESC`
+  );
+  for (const value of rows.iterate(session, replies, speaker)) {
+    const row = value, span = directLayoutSpan(row);
+    if (span) {
+      picked.push({ ...row, lo: span.start, hi: span.end });
+      if (picked.length === 3) break;
+    }
+  }
+  return picked;
+}
+function pinnedLayoutSpan(db, id) {
+  const row = db.prepare(fields + " AND s.id=?").get(id);
+  return row && directLayoutSpan(row);
+}
+
+// src/paired-copy.ts
+var linked = `SELECT s.body,s.sha256,m.owner_turn,p.body AS parent,p.sha256 AS parent_hash
+  FROM sources s JOIN source_speakers m ON m.id=s.id AND m.role='assistant' AND m.native_entry IS NOT NULL
+  JOIN source_speakers o ON o.id=m.owner_turn AND o.role='user' AND o.owner_turn=o.id
+  JOIN sources p ON p.id=o.id AND p.session=s.session WHERE s.id=?
+  AND NOT EXISTS(SELECT 1 FROM imported_sources a WHERE a.id IN (p.id,s.id))`;
+function related(db, id) {
+  const row = db.prepare(linked).get(id);
+  if (typeof row?.body !== "string" || typeof row.parent !== "string" || digest2(row.body) !== row.sha256 || digest2(row.parent) !== row.parent_hash || !pinnedLayoutSpan(db, id))
+    return;
+  return { words: row.body, parent: row.parent, ownerTurn: String(row.owner_turn) };
+}
+function exactRange(body, words) {
+  let i = -1;
+  while ((i = body.indexOf(words, i + 1)) !== -1) {
+    const before = body.slice(0, i), after = body.slice(i + words.length);
+    if (/[\p{L}\p{N}_]$/u.test(before) || /^[\p{L}\p{N}_]/u.test(after)) continue;
+    if (!/[.!?]$/u.test(words) && !/^(?:[”’"'`*_]*[.,;:!?\r\n]|[”’"'`*_]*$)/u.test(after)) continue;
+    const start = Buffer.byteLength(before);
+    return { start, end: start + Buffer.byteLength(words) };
+  }
+}
+function recordOfferedCopy(db, id, context) {
+  if (!context) return;
+  const claim2 = related(db, id);
+  if (!claim2) return;
+  const lines = context.split("\n");
+  const citations = db.prepare(`SELECT c.number,c.source,c.start,c.end,s.body,s.sha256 FROM citations c
+    JOIN sources s ON s.id=c.source WHERE c.turn=? ORDER BY c.number LIMIT 4`);
+  for (const c of citations.iterate(claim2.ownerTurn)) {
+    if (typeof c.body !== "string" || typeof c.source !== "string" || digest2(c.body) !== c.sha256) continue;
+    const start = Number(c.start), end = Number(c.end), part = Buffer.from(c.body).subarray(start, end).toString();
+    const position = lines.indexOf(
+      "Source ⟨" + c.number + "⟩ " + c.source + " bytes [" + start + "," + end + ")"
+    );
+    if (position < 1 || lines[position - 1] !== "- " + JSON.stringify(part) + " ⟨" + c.number + "⟩") continue;
+    const span = exactRange(part, claim2.words);
+    if (span) {
+      db.prepare("INSERT OR IGNORE INTO supplied_pledges VALUES(?,?,?,?)").run(
+        id,
+        c.source,
+        start + span.start,
+        start + span.end
+      );
+      return;
+    }
+  }
+}
+function pairedCopy(db, id) {
+  const claim2 = related(db, id);
+  if (!claim2) return;
+  const copied = exactRange(claim2.parent, claim2.words);
+  if (copied) return { kind: "owner", source: claim2.ownerTurn, ...copied };
+  const known = db.prepare("SELECT 1 FROM supplied_pledges WHERE id=?").get(id);
+  if (!known) return;
+  const offered = db.prepare(
+    `SELECT v.source,v.start,v.end,s.body,s.sha256 FROM supplied_pledges v
+    JOIN sources s ON s.id=v.source JOIN citations c ON c.turn=? AND c.source=v.source AND c.start<=v.start AND c.end>=v.end
+    LEFT JOIN imported_sources a ON a.id=v.source WHERE v.id=?
+    AND (a.id IS NULL OR a.grant_generation=(SELECT generation FROM consent WHERE singleton=1))`
+  ).get(claim2.ownerTurn, id);
+  if (typeof offered?.body !== "string" || digest2(offered.body) !== offered.sha256 || Buffer.from(offered.body).subarray(Number(offered.start), Number(offered.end)).toString() !== claim2.words)
+    return { kind: "withheld" };
+  return {
+    kind: "offered",
+    source: String(offered.source),
+    start: Number(offered.start),
+    end: Number(offered.end)
+  };
+}
+function copyNotice(copy) {
+  if (copy.kind === "withheld")
+    return "The complete assistant reply repeats previously supplied wording. The supporting passage is unavailable under the current grant. Its own undertaking is unresolved.";
+  const origin2 = copy.kind === "owner" ? "its originating owner message" : "a cited passage supplied on that turn";
+  return "The complete assistant reply appears verbatim in " + origin2 + ". Its own undertaking is unresolved.\nPaired Original " + copy.source + " bytes [" + copy.start + "," + copy.end + ").";
 }
 
 // src/passage.ts
@@ -2057,7 +2184,7 @@ function rankedSources(db, session, replies, role, promise, words, question, ori
     if (!found.has(source.id) || passage.score > found.get(source.id).passage.score)
       found.set(source.id, { source, passage });
   }
-  const linked = db.prepare(`SELECT s.id,s.body,s.sha256,m.role,m.promise_start AS lo,m.promise_end AS hi
+  const linked2 = db.prepare(`SELECT s.id,s.body,s.sha256,m.role,m.promise_start AS lo,m.promise_end AS hi
     FROM source_speakers m JOIN sources s ON s.id=m.id JOIN sources parent ON parent.id=m.owner_turn
     WHERE m.role='assistant' AND m.native_entry IS NOT NULL AND parent.id=? AND s.session=parent.session AND s.session!=?`);
   const asking = /\?\s*$/u.test(question) || /^(?:what|which|when|where|who|how|remind|recall)\b/iu.test(question.trim());
@@ -2079,7 +2206,7 @@ function rankedSources(db, session, replies, role, promise, words, question, ori
       offer(row, { ...p, score: p.score - (priorQuestion && asking && role !== "user" ? 1.5 : 0) });
     if (row.archived || !replies || role === "user" || row.role !== "user" || !asking || !priorQuestion && role !== "assistant" || p.coverage < (role === "assistant" ? Math.min(2, order.size) : 2) || p.coverage * 2 < order.size)
       continue;
-    const reply = linked.get(row.id, session);
+    const reply = linked2.get(row.id, session);
     if (!reply || digest2(reply.body) !== reply.sha256) continue;
     const size = Buffer.byteLength(reply.body);
     const ownMatch = passages.get(reply.id);
@@ -2436,6 +2563,10 @@ function database(state, create) {
       CREATE TABLE IF NOT EXISTS exact_evidence_turns(turn TEXT PRIMARY KEY, generation TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS imported_sources(id TEXT PRIMARY KEY,transcript TEXT NOT NULL,ordinal INTEGER NOT NULL,grant_generation TEXT NOT NULL,UNIQUE(transcript,ordinal));
       CREATE TABLE IF NOT EXISTS assistant_grant (singleton INTEGER PRIMARY KEY CHECK(singleton=1), generation TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS supplied_pledges(id TEXT PRIMARY KEY,source TEXT NOT NULL,start INTEGER NOT NULL,end INTEGER NOT NULL);
+      CREATE TRIGGER IF NOT EXISTS forget_supplied_pledges AFTER DELETE ON sources BEGIN
+        DELETE FROM supplied_pledges WHERE id=OLD.id OR source=OLD.id;
+      END;
       CREATE TABLE IF NOT EXISTS source_speakers (id TEXT PRIMARY KEY, role TEXT NOT NULL CHECK(role IN ('user','assistant')), owner_turn TEXT NOT NULL, native_entry TEXT, promise_start INTEGER, promise_end INTEGER);
       CREATE UNIQUE INDEX IF NOT EXISTS source_final ON source_speakers(owner_turn) WHERE role='assistant';
       CREATE TABLE IF NOT EXISTS promise_index_versions (role TEXT PRIMARY KEY, version INTEGER NOT NULL);
@@ -2467,7 +2598,7 @@ function decide(state, action) {
     db.exec("BEGIN IMMEDIATE");
     const current = consent(db);
     if (action === "erase") {
-      db.exec("DELETE FROM imported_sources; DELETE FROM promise_index_versions; DELETE FROM direct_answers; DELETE FROM exact_evidence_turns; DELETE FROM assistant_grant; DELETE FROM source_speakers; DELETE FROM citations; DELETE FROM sources; INSERT INTO search(search) VALUES('rebuild'); DELETE FROM consent");
+      db.exec("DELETE FROM supplied_pledges; DELETE FROM imported_sources; DELETE FROM promise_index_versions; DELETE FROM direct_answers; DELETE FROM exact_evidence_turns; DELETE FROM assistant_grant; DELETE FROM source_speakers; DELETE FROM citations; DELETE FROM sources; INSERT INTO search(search) VALUES('rebuild'); DELETE FROM consent");
     } else if (action === "approve" || action === "approve-replies") {
       if (current && current.device !== device) throw new Error("Device changed");
       if (!current?.enabled || action === "approve-replies" && !current.replies) {
@@ -2504,7 +2635,8 @@ function original2(state, id) {
       text: row.body,
       sha256: row.sha256
     };
-    return { id, role: row.role, ownerTurn: row.owner_turn, nativeEntry: row.native_entry, text: row.body, sha256: row.sha256 };
+    const copied = owner.enabled && owner.replies && row.role === "assistant" ? pairedCopy(db, id) : void 0;
+    return { id, role: row.role, ownerTurn: row.owner_turn, nativeEntry: row.native_entry, text: row.body, sha256: row.sha256, ...copied ? { pairedCopy: copied } : {} };
   } finally {
     db.close();
   }
@@ -2596,7 +2728,7 @@ function importAlfredChat(state, generation, device, raw) {
     db.close();
   }
 }
-function saveReply(state, generation, device, session, ownerTurn, entry, body) {
+function saveReply(state, generation, device, session, ownerTurn, entry, body, context) {
   const db = database(state, false);
   if (!db) return;
   try {
@@ -2607,6 +2739,7 @@ function saveReply(state, generation, device, session, ownerTurn, entry, body) {
     if (db.prepare("SELECT 1 FROM source_speakers WHERE role='assistant' AND owner_turn=?").get(ownerTurn)) return;
     const key = digest2(JSON.stringify([ownerTurn, "assistant-final", entry]));
     insertSource(db, key, session, body, "assistant", ownerTurn, entry);
+    recordOfferedCopy(db, key, context);
     db.exec("COMMIT");
   } finally {
     db.close();
@@ -2681,14 +2814,20 @@ function localTurn(state, arrived, device, session, key, body) {
         LEFT JOIN imported_sources a ON a.id=c.source JOIN sources s ON s.id=c.source LEFT JOIN source_speakers m ON m.id=s.id WHERE c.turn=? AND (? OR COALESCE(m.role,'user')='user') AND (a.id IS NULL OR (a.grant_generation=? AND ?)) ORDER BY c.number`).all(key, current.replies, current.generation, current.replies);
       const quotes2 = rows.flatMap((r) => {
         if (typeof r.body !== "string" || digest2(r.body) !== r.sha256) return [];
-        return [quoteText(r.role, String(r.source), Number(r.number), Buffer.from(r.body), Number(r.start), Number(r.end), promise, !!r.archived)];
+        if (direct) {
+          const span = pinnedLayoutSpan(db, String(r.source));
+          if (!span || span.start >= Number(r.end) || span.end <= Number(r.start)) return [];
+        }
+        const copy = promise && r.role === "assistant" ? pairedCopy(db, String(r.source)) : void 0;
+        if (copy?.kind === "withheld") return [copyNotice(copy)];
+        return [(copy ? copyNotice(copy) + "\n" : "") + quoteText(r.role, String(r.source), Number(r.number), Buffer.from(r.body), Number(r.start), Number(r.end), promise, !!r.archived)];
       });
       return withRelations(db, key, heading, quotes2) ?? missingActor;
     }
     if (promise) upgradePromiseSpans(db, !!current.replies);
     const words = direct ? [] : topics ?? queryTerms(request2.question, promise);
     const generic = promise && words.length === 0;
-    const recent = generic ? db.prepare(`SELECT s.id,s.body,s.sha256,m.role,m.promise_start AS lo,m.promise_end AS hi
+    const recent = direct ? directLayoutSources(db, session, current.replies, speaker) : generic ? db.prepare(`SELECT s.id,s.body,s.sha256,m.role,m.promise_start AS lo,m.promise_end AS hi
       FROM sources s JOIN source_speakers m ON m.id=s.id
       WHERE s.session!=? AND NOT EXISTS (SELECT 1 FROM imported_sources a WHERE a.id=s.id) AND (? OR m.role='user') AND m.role=? AND m.promise_start IS NOT NULL
       ORDER BY s.rowid DESC LIMIT 3`).all(session, current.replies, speaker) : [];
@@ -2703,12 +2842,16 @@ function localTurn(state, arrived, device, session, key, body) {
       const number = quotes.length + 1;
       const { start, end } = passage;
       const remaining = 2048 - Buffer.byteLength(heading) - bytes2 - 1;
-      const item = promise ? promiseQuote({ ...source, lo: source.lo, hi: source.hi }, number, remaining) : ordinaryQuote(source, number, start, end, remaining);
+      const copy = promise && source.role === "assistant" ? pairedCopy(db, source.id) : void 0;
+      const prefix = copy ? copyNotice(copy) + "\n" : "";
+      const item = promise ? promiseQuote({ ...source, lo: source.lo, hi: source.hi }, number, remaining - Buffer.byteLength(prefix)) : ordinaryQuote(source, number, start, end, remaining);
       if (!item) continue;
+      if (prefix) item.text = copy?.kind === "withheld" ? prefix.trimEnd() : prefix + item.text;
       if (bytes2 + Buffer.byteLength(item.text) + 1 > 2048 - Buffer.byteLength(heading)) continue;
       quotes.push(item.text);
       bytes2 += Buffer.byteLength(item.text) + 1;
       db.prepare("INSERT INTO citations VALUES(?,?,?,?,?)").run(key, item.number, item.source, item.start, item.end);
+      if (copy && number === 1) break;
     }
     insertSource(db, key, session, body, "user", key, null);
     db.exec("COMMIT");
@@ -2775,7 +2918,13 @@ function directPromiseReply(state, generation, device, session, key, body, speak
       if (r.role !== speaker || typeof r.body !== "string" || r.sha256 !== digest2(r.body)) return;
       const bytes2 = Buffer.from(r.body), start = Number(r.start), end = Number(r.end);
       if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start || end > bytes2.length) return;
+      const span = pinnedLayoutSpan(db, String(r.source));
+      if (!span || span.start >= end || span.end <= start)
+        return finish("The saved citation no longer establishes a personal promise. Open the Original or ask again.");
       const excerpt = bytes2.subarray(start, end).toString(), complete = start === 0 && end === bytes2.length;
+      const copied = r.role === "assistant" ? pairedCopy(db, String(r.source)) : void 0;
+      if (copied?.kind === "withheld") return finish(copyNotice(copied) + "\nOpen the saved assistant Original: " + r.source);
+      if (copied) return finish(copyNotice(copied) + "\n\n" + renderOriginal("Assistant wrote", String(r.source), Number(r.number), start, end, excerpt, complete));
       sections.push(renderOriginal(label, String(r.source), Number(r.number), start, end, excerpt, complete));
     }
     return finish((sections.length > 1 ? "Earlier promises, newest first.\n\n" : "") + sections.join("\n\n"));
@@ -3053,6 +3202,7 @@ var index_default = {
       const prompt = event.currentUserMessage ?? event.prompt;
       const arrival = admittedTurn(prompt, ctx);
       if (!arrival || arrival.claimed || !ctx.hookInvocation || !ctx.runId || !ctx.requesterDeviceId) return;
+      delete arrival.reply;
       let binding, clean;
       try {
         binding = readBinding(state());
@@ -3061,7 +3211,7 @@ var index_default = {
           ctx.hookInvocation.assertActive();
           const key = digest2(JSON.stringify([ctx.requesterDeviceId, arrival.session, ctx.runId]));
           const context2 = localTurn(state(), arrival.generation, ctx.requesterDeviceId, arrival.session, key, cleanPrompt(prompt));
-          if (localStatus(state())?.replies) arrival.reply = { key, device: ctx.requesterDeviceId };
+          if (localStatus(state())?.replies) arrival.reply = { key, device: ctx.requesterDeviceId, context: context2 };
           if (context2) return { prependContext: context2 };
           return;
         }
@@ -3138,7 +3288,8 @@ var index_default = {
           arrival.session,
           arrival.reply.key,
           digest2(JSON.stringify([anchor.sessionId, anchor.entryId])),
-          cleanPrompt(text2)
+          cleanPrompt(text2),
+          arrival.reply.context
         );
       } catch {
         api.logger.warn("Brain assistant memory unavailable for this turn.");
