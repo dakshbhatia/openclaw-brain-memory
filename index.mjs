@@ -1476,7 +1476,7 @@ function storeAlfredChat(db, raw, generation) {
 }
 
 // src/local.ts
-import { randomUUID as randomUUID2 } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { closeSync as closeSync3, constants as constants3, lstatSync as lstatSync2, openSync as openSync3 } from "node:fs";
 import { join as join3 } from "node:path";
 import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
@@ -2082,7 +2082,6 @@ function labelLine(line) {
 }
 
 // src/retrieval.ts
-import { randomUUID } from "node:crypto";
 var ignored = new Set(
   "a about again all am an and any are as at be been by can could did do does for from had has have how i in is it me my of on or our please recall remind remember said say should tell that the their then this those to us was we were what when where which who why will with would you your".split(" ")
 );
@@ -2106,90 +2105,69 @@ function loadWords(db, words) {
     JSON.stringify(words)
   );
 }
-function stems(db, words) {
+function queryCues(db, words) {
   loadWords(db, words);
-  const result = /* @__PURE__ */ new Map();
-  for (const r of db.prepare("SELECT doc,term FROM temp.brain_stems").iterate()) {
-    result.set(words[Number(r.doc) - 1], String(r.term));
+  const tokens = words.map(() => []);
+  for (const { doc, offset, term } of db.prepare("SELECT doc,offset,term FROM temp.brain_stems").iterate()) {
+    tokens[Number(doc) - 1][Number(offset)] = String(term);
   }
-  return result;
+  const cues = /* @__PURE__ */ new Map();
+  tokens.forEach((terms, i) => {
+    const key = JSON.stringify(terms);
+    if (terms.length && !cues.has(key)) cues.set(key, { word: words[i], terms, order: cues.size });
+  });
+  return [...cues.values()];
 }
-function hits(body, marked, open, close) {
-  const spans = [];
-  let cursor = 0, original3 = 0;
-  for (; ; ) {
-    const next = marked.indexOf(open, cursor);
-    if (next < 0) return marked.slice(cursor) === body.slice(original3) ? spans : [];
-    const prefix = marked.slice(cursor, next);
-    if (!body.startsWith(prefix, original3)) return [];
-    original3 += prefix.length;
-    const begin = next + open.length, end = marked.indexOf(close, begin);
-    if (end < 0) return [];
-    const surface = marked.slice(begin, end);
-    if (!body.startsWith(surface, original3)) return [];
-    spans.push({ surface, start: original3, end: original3 + surface.length });
-    original3 += surface.length;
-    cursor = end + close.length;
+function tokenRanges(db, body) {
+  const extra = [...new Set(body)].filter((c) => c.charCodeAt(0) >= 128);
+  const starts = /* @__PURE__ */ new Set(), breaks = /* @__PURE__ */ new Set();
+  if (extra.length) {
+    loadWords(db, [...extra.map((c) => "x" + c + "x"), ...extra]);
+    for (const { doc, offset } of db.prepare("SELECT doc,offset FROM temp.brain_stems").iterate()) {
+      const i = Number(doc) - 1;
+      if (i >= extra.length) starts.add(extra[i - extra.length]);
+      else if (offset === 1) breaks.add(extra[i]);
+    }
   }
-}
-function tokenBatches(db, body, width) {
-  if (body.length < 128) return [body];
-  const candidates = [...new Set(body)];
-  loadWords(db, [...candidates.map((c) => "x" + c + "x"), ...candidates]);
-  const breaks = /* @__PURE__ */ new Set();
-  const starts = /* @__PURE__ */ new Set();
-  for (const { doc, offset } of db.prepare("SELECT doc,offset FROM temp.brain_stems").iterate()) {
-    const i = Number(doc) - 1;
-    if (i >= candidates.length) starts.add(candidates[i - candidates.length]);
-    else if (offset === 1) breaks.add(candidates[i]);
-  }
-  const parts = [];
-  let start = 0, end = 0, count3 = 0, inWord = false;
+  const ranges = [];
+  let start = -1, pos = 0;
   for (const c of body) {
-    end += c.length;
-    if (!breaks.has(c)) {
-      if (starts.has(c)) inWord = true;
-      continue;
+    const ascii = c.charCodeAt(0) < 128;
+    const word2 = ascii ? /[a-zA-Z0-9]/.test(c) : starts.has(c);
+    if (start < 0 && word2) start = pos;
+    else if (start >= 0 && (ascii ? !word2 : breaks.has(c))) {
+      ranges.push({ start, end: pos });
+      start = -1;
     }
-    if (inWord && ++count3 === width) {
-      parts.push(body.slice(start, end));
-      start = end;
-      count3 = 0;
-    }
-    inWord = false;
+    pos += c.length;
   }
-  if (start < body.length) parts.push(body.slice(start));
-  return parts;
+  if (start >= 0) ranges.push({ start, end: pos });
+  return ranges;
 }
-function hitReader(db, match, phrase) {
-  const mark = db.prepare(
-    "SELECT rowid,highlight(brain_words,0,?,?) AS marked FROM temp.brain_words WHERE brain_words MATCH ? ORDER BY rowid"
-  );
-  const marker = randomUUID(), open = "" + marker, close = marker + "";
+function hitReader(db, cues) {
+  const byFirst = /* @__PURE__ */ new Map();
+  for (const cue of cues) {
+    const first = cue.terms[0];
+    if (!byFirst.has(first)) byFirst.set(first, []);
+    byFirst.get(first).push(cue);
+  }
+  const vocab = db.prepare("SELECT offset,term FROM temp.brain_stems");
   return (row) => {
     const { body } = row;
-    if (body.includes(open) || body.includes(close) || digest2(body) !== row.sha256) return [];
-    const parts = tokenBatches(db, body, phrase ? 32 : 64);
-    if (!phrase || parts.length === 1) {
-      loadWords(db, parts);
-      for (const { rowid, marked } of mark.iterate(open, close, match)) parts[Number(rowid) - 1] = String(marked);
-      return hits(body, parts.join(""), open, close);
-    }
-    const windows = parts.slice(1).map((right, i) => parts[i] + right);
-    const offsets = [0];
-    for (const part of parts) offsets.push(offsets.at(-1) + part.length);
-    loadWords(db, windows);
+    if (digest2(body) !== row.sha256) return [];
+    const ranges = tokenRanges(db, body);
+    loadWords(db, [body]);
+    const tokens = [];
+    for (const { offset, term } of vocab.iterate()) tokens[Number(offset)] = String(term);
+    if (tokens.length !== ranges.length) return [];
     const spans = [];
-    for (const { rowid, marked } of mark.iterate(open, close, match)) {
-      const i = Number(rowid) - 1;
-      const found = hits(windows[i], String(marked), open, close);
-      if (!found.length) return [];
-      for (const hit of found) {
-        const end = offsets[i] + hit.end;
-        if (spans.length && end <= spans.at(-1).end) continue;
-        let start = offsets[i] + hit.start;
-        while (spans.length && spans.at(-1).end > start) start = Math.min(start, spans.pop().start);
-        spans.push({ start, end, surface: body.slice(start, end) });
+    for (let i = 0; i < tokens.length; i++) {
+      const candidates = byFirst.get(tokens[i]);
+      if (!candidates) continue;
+      for (const cue of candidates) {
+        const { terms } = cue;
+        if (terms.length > 1 && !terms.every((t, j) => t === tokens[i + j])) continue;
+        spans.push({ cue, start: ranges[i].start, end: ranges[i + terms.length - 1].end });
       }
     }
     return spans;
@@ -2212,34 +2190,33 @@ function range(body, first, last) {
   const startByte = Buffer.byteLength(body.slice(0, start));
   return { start: startByte, end: startByte + bytes2 };
 }
-function bestPassage(body, spans, stem, order, weights) {
+function bestPassage(body, spans, cueCount) {
   let best;
-  const cues = spans.map((hit) => stem.get(hit.surface));
   const breakBefore = spans.map((hit, i) => i > 0 && /[\r\n]/.test(body.slice(spans[i - 1].end, hit.start)));
   for (let i = 0; i < spans.length; i++) {
     const first = spans[i];
-    if (i > 0 && i + 1 < spans.length && cues[i] === cues[i - 1] && cues[i] === cues[i + 1])
+    if (i > 0 && i + 1 < spans.length && first.cue === spans[i - 1].cue && first.cue === spans[i + 1].cue)
       continue;
     const seen = /* @__PURE__ */ new Set();
-    let score = 0, previous, previousOrder;
+    let score = 0, last = first.start, previous, previousOrder;
     for (let j = i; j < spans.length; j++) {
       const hit = spans[j];
-      const length = hit.end - first.start;
-      if (length > 310 || previous && breakBefore[j]) break;
-      const cue = cues[j];
-      if (cue && !seen.has(cue)) {
-        if (length > 105 && Buffer.byteLength(body.slice(first.start, hit.end)) > 420) break;
-        const position = order.get(cue);
-        if (position === void 0) continue;
-        score += 1 + (weights.get(cue) ?? 0);
-        if (previous && position === Number(previousOrder) + 1 && hit.start - previous.end <= 16)
+      const end = Math.max(last, hit.end);
+      const length = end - first.start;
+      if (hit.start - first.start > 310 || previous && breakBefore[j]) break;
+      const cue = hit.cue;
+      if (!seen.has(cue)) {
+        if (length > 310 || length > 105 && Buffer.byteLength(body.slice(first.start, end)) > 420) continue;
+        last = end;
+        score += 1 + cue.weight;
+        if (previous && cue.order === Number(previousOrder) + 1 && hit.start - previous.end <= 16)
           score += 0.65;
         seen.add(cue);
         const localScore = score + (seen.size > 1 ? 1 / (1 + length / 55) : 0);
         if (!best || localScore > best.score)
-          best = { first: first.start, last: hit.end, score: localScore, coverage: seen.size };
-        previousOrder = position;
-        if (seen.size === weights.size) break;
+          best = { first: first.start, last, score: localScore, coverage: seen.size };
+        previousOrder = cue.order;
+        if (seen.size === cueCount) break;
       }
       previous = hit;
     }
@@ -2261,25 +2238,18 @@ function rankedSources(db, session, replies, role, promise, words, question, ori
   db.exec(`CREATE VIRTUAL TABLE temp.brain_words USING fts5(word,tokenize='porter unicode61');
     CREATE VIRTUAL TABLE temp.brain_stems USING fts5vocab(temp,brain_words,'instance');
     CREATE VIRTUAL TABLE temp.brain_df USING fts5vocab(main,search,'row');`);
-  const canonical2 = stems(db, words);
-  const phrase = !!db.prepare("SELECT 1 FROM temp.brain_stems WHERE offset>0 LIMIT 1").get();
-  const order = /* @__PURE__ */ new Map();
-  for (const w of words) {
-    const s = canonical2.get(w);
-    if (s && !order.has(s)) order.set(s, order.size);
-  }
+  const cues = queryCues(db, words);
   const total = Number(db.prepare("SELECT count(*) AS n FROM sources").get().n);
-  const weights = /* @__PURE__ */ new Map();
   const stats = db.prepare(
     "SELECT term,doc FROM temp.brain_df WHERE term IN (SELECT value FROM json_each(?))"
   );
-  for (const row of stats.iterate(JSON.stringify([...order.keys()]))) {
-    weights.set(String(row.term), Math.min(3, Math.log((1 + total) / (1 + Number(row.doc)))));
+  const rarity = /* @__PURE__ */ new Map();
+  for (const row of stats.iterate(JSON.stringify(cues.flatMap((cue) => cue.terms)))) {
+    rarity.set(String(row.term), Math.min(3, Math.log((1 + total) / (1 + Number(row.doc)))));
   }
-  const selected = [...weights.keys()].sort((a, b) => weights.get(b) - weights.get(a) || order.get(a) - order.get(b)).slice(0, 24);
+  const selected = cues.filter((cue) => cue.terms.every((t) => rarity.has(t))).map((cue) => ({ ...cue, weight: Math.max(...cue.terms.map((t) => rarity.get(t))) })).sort((a, b) => b.weight - a.weight).slice(0, 24);
   if (!selected.length) return [];
-  const terms = selected.map((s) => words.find((w) => canonical2.get(w) === s));
-  const match = terms.map((w) => '"' + w + '"').join(" OR ");
+  const match = selected.map((c) => '"' + c.word + '"').join(" OR ");
   const allowArchive = !!replies && !promise && origin2 !== "native" && !pastReplyTopic(question);
   const rows = db.prepare(
     `SELECT s.id,s.body,s.sha256,COALESCE(m.role,'user') AS role,
@@ -2293,9 +2263,15 @@ function rankedSources(db, session, replies, role, promise, words, question, ori
       AND (?!='user' OR COALESCE(m.role,'user')='user')
     ORDER BY rank,s.rowid DESC LIMIT 48`
   ).all(Number(allowArchive), Number(origin2 === "archive"), Number(origin2 === "archive" && role === "assistant"), match, session, replies, role ?? "");
-  const readHits = hitReader(db, match, phrase);
-  const matches = rows.map((row) => ({ row, spans: readHits(row) }));
-  const surfaces = stems(db, [...new Set(matches.flatMap((r) => r.spans.map((h) => h.surface)))]);
+  const readHits = hitReader(db, selected);
+  const passages = /* @__PURE__ */ new Map();
+  const withinPromise = /* @__PURE__ */ new Set();
+  for (const row of rows) {
+    const spans = readHits(row);
+    const passage = bestPassage(row.body, spans, selected.length);
+    if (passage) passages.set(row.id, passage);
+    if (promise && hitsPromise(row, spans)) withinPromise.add(row.id);
+  }
   const found = /* @__PURE__ */ new Map();
   function offer(source, passage) {
     if (role && source.role !== role || promise && source.lo === null) return;
@@ -2306,20 +2282,16 @@ function rankedSources(db, session, replies, role, promise, words, question, ori
     FROM source_speakers m JOIN sources s ON s.id=m.id JOIN sources parent ON parent.id=m.owner_turn
     WHERE m.role='assistant' AND m.native_entry IS NOT NULL AND parent.id=? AND s.session=parent.session AND s.session!=?`);
   const asking = /\?\s*$/u.test(question) || /^(?:what|which|when|where|who|how|remind|recall)\b/iu.test(question.trim());
-  const passages = new Map(matches.map(({ row, spans }) => [
-    row.id,
-    bestPassage(row.body, spans, surfaces, order, weights)
-  ]));
-  for (const { row, spans } of matches) {
+  for (const row of rows) {
     const p = passages.get(row.id);
     if (!p) continue;
-    const topicInPromise = !promise || hitsPromise(row, spans);
+    const topicInPromise = !promise || withinPromise.has(row.id);
     const priorQuestion = /\?\s*$/u.test(row.body);
     const questionOnly = priorQuestion && /^(?:what|where|which|when|why|who|how|can|could|did|do|does|was|is|are|would)\b[^?!.]*\?$/iu.test(row.body.trim());
     const wantsQuestion = /\b(?:ask|asked|questions?)\b/iu.test(question);
     if (topicInPromise && !(role === "user" && questionOnly && !wantsQuestion))
       offer(row, { ...p, score: p.score - (priorQuestion && asking && role !== "user" ? 1.5 : 0) });
-    if (row.archived || !replies || role === "user" || row.role !== "user" || !asking || !priorQuestion && role !== "assistant" || p.coverage < (role === "assistant" ? Math.min(2, order.size) : 2) || p.coverage * 2 < order.size)
+    if (row.archived || !replies || role === "user" || row.role !== "user" || !asking || !priorQuestion && role !== "assistant" || p.coverage < (role === "assistant" ? Math.min(2, cues.length) : 2) || p.coverage * 2 < cues.length)
       continue;
     const reply = linked2.get(row.id, session);
     if (!reply || digest2(reply.body) !== reply.sha256) continue;
@@ -2717,11 +2689,11 @@ function decide(state, action) {
     } else if (action === "approve" || action === "approve-replies") {
       if (current && current.device !== device) throw new Error("Device changed");
       if (!current?.enabled || action === "approve-replies" && !current.replies) {
-        const generation = randomUUID2();
+        const generation = randomUUID();
         db.prepare("INSERT OR REPLACE INTO consent VALUES (1,?,?,1,?)").run(device, generation, Date.now());
         if (action === "approve-replies") db.prepare("INSERT OR REPLACE INTO assistant_grant VALUES(1,?)").run(generation);
       }
-    } else db.prepare("UPDATE consent SET enabled=0, generation=? WHERE singleton=1").run(randomUUID2());
+    } else db.prepare("UPDATE consent SET enabled=0, generation=? WHERE singleton=1").run(randomUUID());
     db.exec("COMMIT");
     if (action === "erase") db.exec("VACUUM");
   } finally {
