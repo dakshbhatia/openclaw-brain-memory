@@ -1,7 +1,7 @@
 {
   "id": "brain-memory",
   "name": "Brain Memory",
-  "description": "Recall cited Brain memory and save the bound device's own messages in private TUI chats.",
+  "description": "Recall cited personal TUI messages and, with explicit local approval, the assistant’s attributed final replies.",
   "activation": {"onStartup": true},
   "contracts": {"conversationAccess": ["read"]},
   "controlUi": {"entry": "dist/control-ui/index.js"},
