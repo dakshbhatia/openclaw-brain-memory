@@ -501,7 +501,8 @@ function factIndexReceipt(value, request2) {
   return { version: request2.version, space: request2.space, count: count3, status, body_hash: digest(row.body_hash) };
 }
 function briefRequest(input) {
-  object(input, ["person", "project"], ["task", "threads", "tokens", "bytes", "hybrid", "expectedDestination"]);
+  object(input, ["person", "project"], ["task", "threads", "tokens", "bytes", "hybrid", "expectedDestination", "includeCompactHistory"]);
+  requireValue(input.includeCompactHistory === void 0 || typeof input.includeCompactHistory === "boolean");
   requireValue(input.hybrid === void 0 || input.task !== void 0);
   requireValue(input.tokens === void 0 || input.bytes === void 0);
   const budget = input.bytes !== void 0 ? { bytes: integer(input.bytes, 1024, 32e3) } : { tokens: integer(input.tokens ?? 800, 256, 8e3) };
@@ -517,6 +518,7 @@ function briefRequest(input) {
     person: reference(input.person),
     project: reference(input.project),
     budget,
+    ...input.includeCompactHistory ? { include_compact_history: true } : {},
     ...target === void 0 ? {} : { expected_destination: { brain_id: target.brainId, connection_id: uuid(target.connectionId) } },
     ...input.hybrid === void 0 ? {} : { hybrid: hybridQuery(input.hybrid) },
     ...threads === void 0 ? {} : { threads },
@@ -531,7 +533,7 @@ function brief(value, request2) {
   const status = oneOf(row.status, ["ready", "partial", "empty"]);
   requireValue(Array.isArray(row.lines) && row.lines.length <= 200 && status === "empty" === !row.lines.length);
   const lines = row.lines.map((item) => {
-    const line = object(item, ["n", "state", "role", "field", "text", "said_at", "version", "original", "span"]);
+    const line = object(item, ["n", "state", "role", "field", "text", "said_at", "version", "original", "span"], ["background"]);
     const n = integer(line.n, 1, 200), version = uuid(line.version);
     requireValue(body.includes("⟨" + n + "⟩") && line.original === "/v1/originals/" + version);
     const span = nullable(line.span, (pair) => {
@@ -542,6 +544,8 @@ function brief(value, request2) {
     const state = oneOf(line.state, ["confirmed", "stated", "reported"]);
     const said = nullable(line.text, (words) => text(words, 4096));
     requireValue(said !== null || state === "confirmed");
+    requireValue(line.background === void 0 || typeof line.background === "boolean");
+    if (line.background) requireValue(request2.include_compact_history && line.role === "human" && state === "stated" && line.field === null && said !== null && span?.[0] === 0 && span[1] === bytes(said));
     return {
       n,
       state,
@@ -551,7 +555,8 @@ function brief(value, request2) {
       said_at: nullable(line.said_at, clock),
       version,
       original: "/v1/originals/" + version,
-      span
+      span,
+      ...line.background ? { background: true } : {}
     };
   });
   const omitted = object(row.omitted, ["over_budget", "page_limits", "not_this_person", "without_original", "more_task_matches"]);
@@ -1285,23 +1290,36 @@ function maskLiterals(text2) {
   }
   return end ? void 0 : mask;
 }
+function* clauseSeparators(mask) {
+  for (const match of mask.matchAll(/(?<=[?!.;])[^\S\n]+|\r?\n+|\s+[—–]\s+|(\s+)/gu)) {
+    if (!match[1]) {
+      yield match;
+      continue;
+    }
+    if (!match[1].includes("\n")) continue;
+    for (const newline of match[1].matchAll(/\r?\n+/gu)) {
+      newline.index += match.index;
+      yield newline;
+    }
+  }
+}
 function recallRequest(body) {
   let question = body.trim();
   const clauses = [];
   const mask = maskLiterals(question);
   if (mask) {
-    const separators = [...mask.matchAll(/(?<=[?!.;])[^\S\n]+|\r?\n+|\s+[—–]\s+/gu)];
+    const separators = [...clauseSeparators(mask)];
     for (const m of separators.reverse()) {
       const cut = m.index, clause = normalizeClause(question.slice(cut + m[0].length));
       if (!clausePattern.test(clause)) break;
-      clauses.unshift(clause);
+      clauses.push(clause);
       question = question.slice(0, cut).trim();
     }
     const prefix = /^([^:?\n]{1,160})[:\n]\s*/u.exec(mask);
     if (prefix && question.endsWith("?")) {
       const clause = normalizeClause(question.slice(0, prefix[1].length));
       if (clausePattern.test(clause)) {
-        clauses.unshift(clause);
+        clauses.push(clause);
         question = question.slice(prefix[0].length).trim();
       }
     }
@@ -1340,7 +1358,7 @@ function sourceActor(question) {
 }
 function authorshipQuestion(text2) {
   if (text2.length > 2200) return;
-  const m = /^who (?:said|wrote|sent)(?: (?:this|the(?: following)? (?:message|line)))?\s*:?\s*(?:"([^"\n]+)"|“([^”\n]+)”|'([^'\n]+)'|‘([^’\n]+)’)\s*\??$/iu.exec(text2.trim());
+  const m = /^who (?:said|wrote|sent)(?: (?:this|the(?: following)? (?:message|line)))?\s*(?::\s*)?(?:"([^"\n]+)"|“([^”\n]+)”|'([^'\n]+)'|‘([^’\n]+)’)\s*\??$/iu.exec(text2.trim());
   const quote = m?.slice(1).find((v) => v !== void 0);
   return quote?.trim() ? { text: quote, explicit: /^who (?:said|wrote|sent) (?:this|the)\b/iu.test(text2) } : void 0;
 }
@@ -1819,7 +1837,12 @@ function classifyPromise(question) {
 
 // src/commitment.ts
 var future = new RegExp("^(?:(?:yes|sure|okay|ok|absolutely|of course)[,!:—–-]\\s*)?(?:i(?:['’]ll| will|(?:['’]m| am) going to)|i (?:promise|plan|intend|commit) to)\\s+(?!not\\b|never\\b)\\p{L}", "iu");
-var introduction = /\b(?:examples?|dialogue|sample|quoted text|quotation|said|wrote|replied|reported|stated|quoted)\b[^.!?]*:\s*$/iu;
+var introduction = /\b(?:examples?|dialogue|sample|quoted text|quotation|said|wrote|replied|reported|stated|quoted)\b/iu;
+function introducesExample(prose) {
+  if (!prose.endsWith(":")) return false;
+  const boundary = Math.max(prose.lastIndexOf("."), prose.lastIndexOf("!"), prose.lastIndexOf("?"));
+  return introduction.test(prose.slice(boundary + 1));
+}
 function promiseSpan(text2, keepIntroducedParagraph = false) {
   let fence = "", closingQuote = "", example = false, waitingForBody = false;
   for (const line of text2.matchAll(/[^\r\n]*(?:\r\n|[\r\n]|$)/gu)) {
@@ -1829,10 +1852,10 @@ function promiseSpan(text2, keepIntroducedParagraph = false) {
       continue;
     }
     waitingForBody = false;
-    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(body);
-    if (marker && !closingQuote) {
+    const marker = /^ {0,3}(`{3,}|~{3,})/u.exec(body);
+    if (marker && !closingQuote && !/[\u2028\u2029]/u.test(body)) {
       if (!fence) fence = marker[1];
-      else if (marker[1].startsWith(fence) && !marker[2].trim()) fence = "";
+      else if (marker[1].startsWith(fence) && marker[0].length === body.length) fence = "";
       continue;
     }
     if (fence || /^(?: {4}|\t|\s*>)/u.test(body)) continue;
@@ -1846,17 +1869,17 @@ function promiseSpan(text2, keepIntroducedParagraph = false) {
         prose += "#";
       } else prose += char;
     }
-    if (introduction.test(prose)) {
+    if (introducesExample(prose)) {
       example = true;
       waitingForBody = keepIntroducedParagraph;
       continue;
     }
     if (example || /\b(?:examples?|dialogue|sample|said|wrote|replied|reported|stated|quoted)\s*:\s*\S/iu.test(prose)) continue;
-    for (const sentence of prose.matchAll(/(?:^|(?<=[.!?])\s+)([^.!?]+[.!?]?)/gu)) {
-      const raw = sentence[1];
+    for (const sentence of prose.matchAll(/(?:^|(?<=[.!?])(?=\s))[^.!?]+[.!?]?/gu)) {
+      const raw = sentence[0];
       const clean = raw.replace(/^\s*(?:[-*]\s+|\d+[.)]\s+)?/u, "").trimEnd();
       if (!future.test(clean) || clean.endsWith("?")) continue;
-      const from = sentence.index + sentence[0].indexOf(raw) + raw.indexOf(clean);
+      const from = sentence.index + raw.indexOf(clean);
       const start = Buffer.byteLength(text2.slice(0, line.index + from));
       let end = start;
       for (const char of body.slice(from, from + clean.length)) {
@@ -1915,8 +1938,9 @@ function directLayoutSpan(row) {
   if (row.lo !== null && row.hi !== null) {
     return paragraph.test(row.body) ? promiseSpan(row.body, true) : { start: row.lo, end: row.hi };
   }
+  if (row.body.length > 420) return;
   const bold = entireStrong.exec(row.body);
-  if (row.role !== "assistant" || !row.native_entry || !bold || bold[0] !== row.body || row.body.length > 420 || !row.parent || digest2(row.parent) !== row.parent_hash || !requestForOwnAction.test(row.parent.trim()) || writingTask.test(row.parent))
+  if (row.role !== "assistant" || !row.native_entry || !bold || bold[0] !== row.body || !row.parent || digest2(row.parent) !== row.parent_hash || !requestForOwnAction.test(row.parent.trim()) || writingTask.test(row.parent))
     return;
   const inner = bold[2];
   if (inner.includes(bold[1]) || questionable.test(inner)) return;
@@ -1964,13 +1988,30 @@ function related(db, id) {
     return;
   return { words: row.body, parent: row.parent, ownerTurn: String(row.owner_turn) };
 }
+function* occurrences(body, words) {
+  if (!words.length || words.length > body.length) return;
+  const prefix = new Uint32Array(words.length);
+  for (let i = 1, n = 0; i < words.length; i++) {
+    while (n && words[n] !== words[i]) n = prefix[n - 1];
+    if (words[n] === words[i]) n++;
+    prefix[i] = n;
+  }
+  for (let i = 0, n = 0; i < body.length; i++) {
+    while (n && words[n] !== body[i]) n = prefix[n - 1];
+    if (words[n] === body[i]) n++;
+    if (n === words.length) {
+      yield i + 1 - n;
+      n = prefix[n - 1];
+    }
+  }
+}
 function exactRange(body, words) {
-  let i = -1;
-  while ((i = body.indexOf(words, i + 1)) !== -1) {
-    const before = body.slice(0, i), after = body.slice(i + words.length);
+  const punctuated = /[.!?]$/u.test(words);
+  for (const i of occurrences(body, words)) {
+    const before = body.slice(Math.max(0, i - 2), i), after = body.slice(i + words.length);
     if (/[\p{L}\p{N}_]$/u.test(before) || /^[\p{L}\p{N}_]/u.test(after)) continue;
-    if (!/[.!?]$/u.test(words) && !/^(?:[”’"'`*_]*[.,;:!?\r\n]|[”’"'`*_]*$)/u.test(after)) continue;
-    const start = Buffer.byteLength(before);
+    if (!punctuated && !/^[”’"'`*_]*(?:[.,;:!?\r\n]|$)/u.test(after)) continue;
+    const start = Buffer.byteLength(body.slice(0, i));
     return { start, end: start + Buffer.byteLength(words) };
   }
 }
@@ -2139,6 +2180,16 @@ function bestPassage(body, spans, stem, order, weights) {
   }
   return best && { ...range(body, best.first, best.last), score: best.score, coverage: best.coverage };
 }
+function hitsPromise(row, spans) {
+  if (row.lo === null || row.hi === null) return false;
+  let previous = 0, offset = 0;
+  for (const { start } of spans) {
+    offset += Buffer.byteLength(row.body.slice(previous, start));
+    if (offset >= row.lo) return offset < row.hi;
+    previous = start;
+  }
+  return false;
+}
 function rankedSources(db, session, replies, role, promise, words, question, origin2) {
   if (!words.length) return [];
   db.exec(`CREATE VIRTUAL TABLE temp.brain_words USING fts5(word,tokenize='porter unicode61');
@@ -2195,10 +2246,7 @@ function rankedSources(db, session, replies, role, promise, words, question, ori
   for (const { row, spans } of matches) {
     const p = passages.get(row.id);
     if (!p) continue;
-    const topicInPromise = !promise || row.lo !== null && row.hi !== null && spans.some((hit) => {
-      const start = Buffer.byteLength(row.body.slice(0, hit.start));
-      return start >= row.lo && start < row.hi;
-    });
+    const topicInPromise = !promise || hitsPromise(row, spans);
     const priorQuestion = /\?\s*$/u.test(row.body);
     const questionOnly = priorQuestion && /^(?:what|where|which|when|why|who|how|can|could|did|do|does|was|is|are|would)\b[^?!.]*\?$/iu.test(row.body.trim());
     const wantsQuestion = /\b(?:ask|asked|questions?)\b/iu.test(question);
@@ -3174,14 +3222,14 @@ var index_default = {
     }
     api.on("before_agent_reply", (event, ctx) => {
       const prompt = event.cleanedBody;
-      if (typeof prompt !== "string") return;
+      if (typeof prompt !== "string" || !ctx.runId || !ctx.requesterDeviceId) return;
+      const arrival = admittedTurn(prompt, ctx);
+      if (!arrival?.generation) return;
       const request2 = recallRequest(prompt);
       const quote = !request2.constrained || request2.actorOnly ? authorshipQuestion(request2.question) : void 0;
       const speaker = request2.constrained || quote ? void 0 : directPromiseSpeaker(prompt);
       const topic = request2.constrained || quote || speaker ? void 0 : pastReplyTopic(prompt);
-      if (!speaker && !topic && !quote || !ctx.runId || !ctx.requesterDeviceId) return;
-      const arrival = admittedTurn(prompt, ctx);
-      if (!arrival?.generation) return;
+      if (!speaker && !topic && !quote) return;
       try {
         if (readBinding(state())) return;
         const key = digest2(JSON.stringify([ctx.requesterDeviceId, arrival.session, ctx.runId]));
