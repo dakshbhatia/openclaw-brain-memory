@@ -2132,23 +2132,26 @@ function hits(body, marked, open, close) {
     cursor = end + close.length;
   }
 }
-function tokenBatches(db, body) {
+function tokenBatches(db, body, width) {
   if (body.length < 128) return [body];
-  const candidates = [...new Set(body.match(/[^A-Za-z0-9]/gu) ?? [])];
-  loadWords(db, candidates.map((c) => "x" + c + "x"));
+  const candidates = [...new Set(body)];
+  loadWords(db, [...candidates.map((c) => "x" + c + "x"), ...candidates]);
   const breaks = /* @__PURE__ */ new Set();
-  for (const { doc } of db.prepare("SELECT doc FROM temp.brain_stems WHERE offset=1").iterate()) {
-    breaks.add(candidates[Number(doc) - 1]);
+  const starts = /* @__PURE__ */ new Set();
+  for (const { doc, offset } of db.prepare("SELECT doc,offset FROM temp.brain_stems").iterate()) {
+    const i = Number(doc) - 1;
+    if (i >= candidates.length) starts.add(candidates[i - candidates.length]);
+    else if (offset === 1) breaks.add(candidates[i]);
   }
   const parts = [];
   let start = 0, end = 0, count3 = 0, inWord = false;
   for (const c of body) {
     end += c.length;
     if (!breaks.has(c)) {
-      inWord = true;
+      if (starts.has(c)) inWord = true;
       continue;
     }
-    if (inWord && ++count3 === 64) {
+    if (inWord && ++count3 === width) {
       parts.push(body.slice(start, end));
       start = end;
       count3 = 0;
@@ -2158,18 +2161,38 @@ function tokenBatches(db, body) {
   if (start < body.length) parts.push(body.slice(start));
   return parts;
 }
-function hitReader(db, match) {
+function hitReader(db, match, phrase) {
   const mark = db.prepare(
-    "SELECT rowid,highlight(brain_words,0,?,?) AS marked FROM temp.brain_words WHERE brain_words MATCH ?"
+    "SELECT rowid,highlight(brain_words,0,?,?) AS marked FROM temp.brain_words WHERE brain_words MATCH ? ORDER BY rowid"
   );
   const marker = randomUUID(), open = "" + marker, close = marker + "";
   return (row) => {
     const { body } = row;
     if (body.includes(open) || body.includes(close) || digest2(body) !== row.sha256) return [];
-    const parts = tokenBatches(db, body);
-    loadWords(db, parts);
-    for (const { rowid, marked } of mark.iterate(open, close, match)) parts[Number(rowid) - 1] = String(marked);
-    return hits(body, parts.join(""), open, close);
+    const parts = tokenBatches(db, body, phrase ? 32 : 64);
+    if (!phrase || parts.length === 1) {
+      loadWords(db, parts);
+      for (const { rowid, marked } of mark.iterate(open, close, match)) parts[Number(rowid) - 1] = String(marked);
+      return hits(body, parts.join(""), open, close);
+    }
+    const windows = parts.slice(1).map((right, i) => parts[i] + right);
+    const offsets = [0];
+    for (const part of parts) offsets.push(offsets.at(-1) + part.length);
+    loadWords(db, windows);
+    const spans = [];
+    for (const { rowid, marked } of mark.iterate(open, close, match)) {
+      const i = Number(rowid) - 1;
+      const found = hits(windows[i], String(marked), open, close);
+      if (!found.length) return [];
+      for (const hit of found) {
+        const end = offsets[i] + hit.end;
+        if (spans.length && end <= spans.at(-1).end) continue;
+        let start = offsets[i] + hit.start;
+        while (spans.length && spans.at(-1).end > start) start = Math.min(start, spans.pop().start);
+        spans.push({ start, end, surface: body.slice(start, end) });
+      }
+    }
+    return spans;
   };
 }
 function range(body, first, last) {
@@ -2191,20 +2214,21 @@ function range(body, first, last) {
 }
 function bestPassage(body, spans, stem, order, weights) {
   let best;
+  const cues = spans.map((hit) => stem.get(hit.surface));
+  const breakBefore = spans.map((hit, i) => i > 0 && /[\r\n]/.test(body.slice(spans[i - 1].end, hit.start)));
   for (let i = 0; i < spans.length; i++) {
     const first = spans[i];
-    const preceding = spans[i - 1], next = spans[i + 1];
-    if (preceding && next && stem.get(first.surface) === stem.get(preceding.surface) && stem.get(first.surface) === stem.get(next.surface))
+    if (i > 0 && i + 1 < spans.length && cues[i] === cues[i - 1] && cues[i] === cues[i + 1])
       continue;
     const seen = /* @__PURE__ */ new Set();
     let score = 0, previous, previousOrder;
     for (let j = i; j < spans.length; j++) {
       const hit = spans[j];
       const length = hit.end - first.start;
-      if (length > 310 || previous && /[\r\n]/.test(body.slice(previous.end, hit.start))) break;
-      if (length > 105 && Buffer.byteLength(body.slice(first.start, hit.end)) > 420) break;
-      const cue = stem.get(hit.surface);
+      if (length > 310 || previous && breakBefore[j]) break;
+      const cue = cues[j];
       if (cue && !seen.has(cue)) {
+        if (length > 105 && Buffer.byteLength(body.slice(first.start, hit.end)) > 420) break;
         const position = order.get(cue);
         if (position === void 0) continue;
         score += 1 + (weights.get(cue) ?? 0);
@@ -2238,6 +2262,7 @@ function rankedSources(db, session, replies, role, promise, words, question, ori
     CREATE VIRTUAL TABLE temp.brain_stems USING fts5vocab(temp,brain_words,'instance');
     CREATE VIRTUAL TABLE temp.brain_df USING fts5vocab(main,search,'row');`);
   const canonical2 = stems(db, words);
+  const phrase = !!db.prepare("SELECT 1 FROM temp.brain_stems WHERE offset>0 LIMIT 1").get();
   const order = /* @__PURE__ */ new Map();
   for (const w of words) {
     const s = canonical2.get(w);
@@ -2268,7 +2293,7 @@ function rankedSources(db, session, replies, role, promise, words, question, ori
       AND (?!='user' OR COALESCE(m.role,'user')='user')
     ORDER BY rank,s.rowid DESC LIMIT 48`
   ).all(Number(allowArchive), Number(origin2 === "archive"), Number(origin2 === "archive" && role === "assistant"), match, session, replies, role ?? "");
-  const readHits = hitReader(db, match);
+  const readHits = hitReader(db, match, phrase);
   const matches = rows.map((row) => ({ row, spans: readHits(row) }));
   const surfaces = stems(db, [...new Set(matches.flatMap((r) => r.spans.map((h) => h.surface)))]);
   const found = /* @__PURE__ */ new Map();
