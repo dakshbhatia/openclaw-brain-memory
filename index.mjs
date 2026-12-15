@@ -2190,35 +2190,30 @@ function range(body, first, last) {
   const startByte = Buffer.byteLength(body.slice(0, start));
   return { start: startByte, end: startByte + bytes2 };
 }
-function bestPassage(body, spans, cueCount) {
+function bestPassage(body, spans) {
   let best;
-  const breakBefore = spans.map((hit, i) => i > 0 && /[\r\n]/.test(body.slice(spans[i - 1].end, hit.start)));
-  for (let i = 0; i < spans.length; i++) {
-    const first = spans[i];
-    if (i > 0 && i + 1 < spans.length && first.cue === spans[i - 1].cue && first.cue === spans[i + 1].cue)
-      continue;
-    const seen = /* @__PURE__ */ new Set();
-    let score = 0, last = first.start, previous, previousOrder;
-    for (let j = i; j < spans.length; j++) {
-      const hit = spans[j];
-      const end = Math.max(last, hit.end);
-      const length = end - first.start;
-      if (hit.start - first.start > 310 || previous && breakBefore[j]) break;
-      const cue = hit.cue;
-      if (!seen.has(cue)) {
-        if (length > 310 || length > 105 && Buffer.byteLength(body.slice(first.start, end)) > 420) continue;
-        last = end;
-        score += 1 + cue.weight;
-        if (previous && cue.order === Number(previousOrder) + 1 && hit.start - previous.end <= 16)
-          score += 0.65;
-        seen.add(cue);
-        const localScore = score + (seen.size > 1 ? 1 / (1 + length / 55) : 0);
-        if (!best || localScore > best.score)
-          best = { first: first.start, last, score: localScore, coverage: seen.size };
-        previousOrder = cue.order;
-        if (seen.size === cueCount) break;
-      }
-      previous = hit;
+  const next = /* @__PURE__ */ new Map();
+  for (let i = spans.length - 1; i >= 0; i--) {
+    const first = spans[i], following = spans[i + 1];
+    if (following && /[\r\n]/.test(body.slice(first.end, following.start))) next.clear();
+    next.delete(first.cue);
+    next.set(first.cue, i);
+    if (i && spans[i - 1].start === first.start) continue;
+    let score = 0, last = first.start, coverage = 0, previousOrder = -1;
+    const occurrences2 = [...next.values()];
+    for (let k = occurrences2.length - 1; k >= 0; k--) {
+      const j = occurrences2[k], hit = spans[j];
+      if (hit.start - first.start > 310) break;
+      const end = Math.max(last, hit.end), length = end - first.start;
+      if (length > 310 || length > 105 && Buffer.byteLength(body.slice(first.start, end)) > 420) continue;
+      last = end;
+      score += 1 + hit.cue.weight;
+      if (coverage && hit.cue.order === previousOrder + 1 && hit.start - spans[j - 1].end <= 16)
+        score += 0.65;
+      previousOrder = hit.cue.order;
+      coverage++;
+      const localScore = score + (coverage > 1 ? 1 / (1 + length / 55) : 0);
+      if (!best || localScore >= best.score) best = { first: first.start, last, score: localScore, coverage };
     }
   }
   return best && { ...range(body, best.first, best.last), score: best.score, coverage: best.coverage };
@@ -2268,7 +2263,7 @@ function rankedSources(db, session, replies, role, promise, words, question, ori
   const withinPromise = /* @__PURE__ */ new Set();
   for (const row of rows) {
     const spans = readHits(row);
-    const passage = bestPassage(row.body, spans, selected.length);
+    const passage = bestPassage(row.body, spans);
     if (passage) passages.set(row.id, passage);
     if (promise && hitsPromise(row, spans)) withinPromise.add(row.id);
   }
