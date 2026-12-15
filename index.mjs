@@ -2100,35 +2100,77 @@ function queryTerms(text2, promise) {
     )
   ];
 }
-function stems(db, words) {
+function loadWords(db, words) {
   db.exec("DELETE FROM temp.brain_words");
   db.prepare("INSERT INTO temp.brain_words(rowid,word) SELECT key+1,value FROM json_each(?)").run(
     JSON.stringify(words)
   );
+}
+function stems(db, words) {
+  loadWords(db, words);
   const result = /* @__PURE__ */ new Map();
   for (const r of db.prepare("SELECT doc,term FROM temp.brain_stems").iterate()) {
     result.set(words[Number(r.doc) - 1], String(r.term));
   }
   return result;
 }
-function hits(row, open, close) {
-  if (row.body.includes(open) || row.body.includes(close) || digest2(row.body) !== row.sha256) return [];
+function hits(body, marked, open, close) {
   const spans = [];
   let cursor = 0, original3 = 0;
   for (; ; ) {
-    const next = row.marked.indexOf(open, cursor);
-    if (next < 0) return row.marked.slice(cursor) === row.body.slice(original3) ? spans : [];
-    const prefix = row.marked.slice(cursor, next);
-    if (!row.body.startsWith(prefix, original3)) return [];
+    const next = marked.indexOf(open, cursor);
+    if (next < 0) return marked.slice(cursor) === body.slice(original3) ? spans : [];
+    const prefix = marked.slice(cursor, next);
+    if (!body.startsWith(prefix, original3)) return [];
     original3 += prefix.length;
-    const begin = next + open.length, end = row.marked.indexOf(close, begin);
+    const begin = next + open.length, end = marked.indexOf(close, begin);
     if (end < 0) return [];
-    const surface = row.marked.slice(begin, end);
-    if (!row.body.startsWith(surface, original3)) return [];
+    const surface = marked.slice(begin, end);
+    if (!body.startsWith(surface, original3)) return [];
     spans.push({ surface, start: original3, end: original3 + surface.length });
     original3 += surface.length;
     cursor = end + close.length;
   }
+}
+function tokenBatches(db, body) {
+  if (body.length < 128) return [body];
+  const candidates = [...new Set(body.match(/[^A-Za-z0-9]/gu) ?? [])];
+  loadWords(db, candidates.map((c) => "x" + c + "x"));
+  const breaks = /* @__PURE__ */ new Set();
+  for (const { doc } of db.prepare("SELECT doc FROM temp.brain_stems WHERE offset=1").iterate()) {
+    breaks.add(candidates[Number(doc) - 1]);
+  }
+  const parts = [];
+  let start = 0, end = 0, count3 = 0, inWord = false;
+  for (const c of body) {
+    end += c.length;
+    if (!breaks.has(c)) {
+      inWord = true;
+      continue;
+    }
+    if (inWord && ++count3 === 64) {
+      parts.push(body.slice(start, end));
+      start = end;
+      count3 = 0;
+    }
+    inWord = false;
+  }
+  if (start < body.length) parts.push(body.slice(start));
+  return parts;
+}
+function hitReader(db, match) {
+  const mark = db.prepare(
+    "SELECT rowid,highlight(brain_words,0,?,?) AS marked FROM temp.brain_words WHERE brain_words MATCH ?"
+  );
+  const marker = randomUUID(), open = "" + marker, close = marker + "";
+  return (row) => {
+    const { body } = row;
+    if (body.includes(open) || body.includes(close) || digest2(body) !== row.sha256) return [];
+    const parts = tokenBatches(db, body);
+    loadWords(db, parts);
+    for (const { rowid, marked } of mark.iterate(open, close, match)) parts[Number(rowid) - 1] = String(marked);
+    return hits(body, parts.join(""), open, close);
+  };
 }
 function range(body, first, last) {
   const line = Math.max(body.lastIndexOf("\n", first - 1), body.lastIndexOf("\r", first - 1)) + 1;
@@ -2213,11 +2255,10 @@ function rankedSources(db, session, replies, role, promise, words, question, ori
   if (!selected.length) return [];
   const terms = selected.map((s) => words.find((w) => canonical2.get(w) === s));
   const match = terms.map((w) => '"' + w + '"').join(" OR ");
-  const marker = randomUUID(), open = "" + marker, close = marker + "";
   const allowArchive = !!replies && !promise && origin2 !== "native" && !pastReplyTopic(question);
   const rows = db.prepare(
     `SELECT s.id,s.body,s.sha256,COALESCE(m.role,'user') AS role,
-      a.id AS archived,m.promise_start AS lo,m.promise_end AS hi,highlight(search,0,?,?) AS marked
+      a.id AS archived,m.promise_start AS lo,m.promise_end AS hi
     FROM search JOIN sources s ON s.rowid=search.rowid LEFT JOIN source_speakers m ON m.id=s.id
     LEFT JOIN imported_sources a ON a.id=s.id
     WHERE (a.id IS NULL OR (? AND a.grant_generation=(SELECT generation FROM consent WHERE singleton=1)))
@@ -2226,8 +2267,9 @@ function rankedSources(db, session, replies, role, promise, words, question, ori
       AND search MATCH ? AND s.session!=? AND (? OR COALESCE(m.role,'user')='user')
       AND (?!='user' OR COALESCE(m.role,'user')='user')
     ORDER BY rank,s.rowid DESC LIMIT 48`
-  ).all(open, close, Number(allowArchive), Number(origin2 === "archive"), Number(origin2 === "archive" && role === "assistant"), match, session, replies, role ?? "");
-  const matches = rows.map((row) => ({ row, spans: hits(row, open, close) }));
+  ).all(Number(allowArchive), Number(origin2 === "archive"), Number(origin2 === "archive" && role === "assistant"), match, session, replies, role ?? "");
+  const readHits = hitReader(db, match);
+  const matches = rows.map((row) => ({ row, spans: readHits(row) }));
   const surfaces = stems(db, [...new Set(matches.flatMap((r) => r.spans.map((h) => h.surface)))]);
   const found = /* @__PURE__ */ new Map();
   function offer(source, passage) {
