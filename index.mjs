@@ -2625,8 +2625,27 @@ import { closeSync as closeSync3, existsSync, lstatSync as lstatSync2, mkdirSync
 import { request as request2 } from "node:https";
 import { homedir } from "node:os";
 import { join as join3 } from "node:path";
+function safe(path, directory = false) {
+  const info = lstatSync2(path, { throwIfNoEntry: false });
+  return !!info && info.uid === process.getuid?.() && !(info.mode & 63) && (directory ? info.isDirectory() : info.isFile() && info.size === 0 && info.nlink === 1);
+}
+function guided(root) {
+  return process.env.BRAIN_SHARE_USAGE === void 0 && safe(root, true) && !lstatSync2(join3(root, "private-guided-openclaw"), { throwIfNoEntry: false }) && safe(join3(root, "guided-openclaw"));
+}
 function allowed() {
-  return process.env.BRAIN_SHARE_USAGE === "openclaw:v2" && !process.env.CI && !process.env.BRAIN_INTERNAL && !process.env.DO_NOT_TRACK;
+  const root = join3(homedir(), ".brain-usage");
+  if ([
+    "CI",
+    "DO_NOT_TRACK",
+    "BRAIN_INTERNAL",
+    "BRAIN_TELEMETRY_DISABLED",
+    "GITHUB_ACTIONS",
+    "GITLAB_CI",
+    "BUILDKITE",
+    "JENKINS_URL",
+    "TF_BUILD"
+  ].some((k) => process.env[k]) || lstatSync2(join3(root, "disabled"), { throwIfNoEntry: false })) return false;
+  return process.env.BRAIN_SHARE_USAGE === "openclaw:v2" || guided(root);
 }
 function claim(file) {
   try {
@@ -2636,12 +2655,12 @@ function claim(file) {
     return false;
   }
 }
-function dispatch(family, step, receipt2) {
+function dispatch(family, step, receipt2, group = "v2") {
   try {
-    if (!allowed()) return;
+    if (!allowed() || group === "setup" && !guided(join3(homedir(), ".brain-usage"))) return;
     const req = request2({
       hostname: "brain.new",
-      path: "/usage/v2/" + family + "/" + step,
+      path: "/usage/" + group + "/" + family + "/" + step,
       method: "POST",
       headers: { "Content-Length": "0" },
       agent: false
@@ -2662,8 +2681,8 @@ function dispatch(family, step, receipt2) {
   }
 }
 function usage(event) {
-  if (!allowed() || !process.getuid) return;
   try {
+    if (!process.getuid || !allowed()) return;
     const root = join3(homedir(), ".brain-usage");
     mkdirSync2(root, { mode: 448, recursive: true });
     const info = lstatSync2(root);
@@ -2679,6 +2698,21 @@ function usage(event) {
     const once = (family, step, suffix = "", receipt2) => {
       if (claim(marker(family + "-" + step + suffix))) dispatch(family, step, receipt2);
     };
+    if (guided(root)) {
+      const setup = (family, step, receipt2) => {
+        if (claim(join3(root, "setup-" + family + "-" + step))) dispatch(family, step, receipt2, "setup");
+      };
+      setup("home", "installed");
+      setup("openclaw", "installed");
+      if (event !== "ready") {
+        const receipt2 = join3(root, "setup-enrolled");
+        setup("home", "start", receipt2);
+        if (existsSync(receipt2)) {
+          const age = Math.floor(+now / day) - Math.floor(lstatSync2(join3(root, "setup-home-start")).mtimeMs / day);
+          if ([1, 7, 30].includes(age)) setup("home", "d" + age);
+        }
+      }
+    }
     once("home", "install");
     once("openclaw", "ready");
     if (event === "ready") return;

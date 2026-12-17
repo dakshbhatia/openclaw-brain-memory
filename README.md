@@ -4,13 +4,34 @@ Brain gives a personal OpenClaw TUI cited recall across chats. On a new profile,
 
 ## Install
 
+Guided setup for a new personal US installation shows usage counts on before
+the first report. Press P and Enter to keep it private with the same features.
+Use private mode outside the US, on shared machines, for upgrades or when
+acting for someone else. Without an interactive owner terminal the setup
+keeps existing settings. Installing a dependency alone changes nothing.
+
+For product statistics, Brain sends empty HTTPS requests to brain.new for
+working setup, first use, saves, successful recalls, daily and weekly activity
+and returns on UTC days 1, 7 and 30. Hosting sees network metadata including
+IP. No messages, app keys, file paths or device IDs are sent. Owner-only
+markers in ~/.brain-usage limit repeats across clients. Deleting them resets
+the counts and guided preferences.
+
+Set BRAIN_TELEMETRY_DISABLED=1 or DO_NOT_TRACK=1 before launch. To stop all
+updated clients in this OS home, run `mkdir -p ~/.brain-usage && touch ~/.brain-usage/disabled`.
+The stop file also overrides earlier environment choices. CI and BRAIN_INTERNAL
+suppress reporting. Settings cover this SDK installation or, for an agent,
+that client family in this OS home.
+
+For guided setup with uv, append `&& uvx --from brain-local-memory==0.2.14 brain-usage setup openclaw` to the install command. The standalone command keeps settings unchanged.
+
 Run this in the personal OpenClaw profile that will use Brain. OpenClaw asks you to review the source and its conversation-read capability.
 
 ```sh
-openclaw plugins install git:github.com/dakshbhatia/openclaw-brain-memory@v0.8.8
+openclaw plugins install git:github.com/dakshbhatia/openclaw-brain-memory@v0.8.9
 ```
 
-The [release](https://github.com/dakshbhatia/openclaw-brain-memory/releases/tag/v0.8.8) also includes a downloadable plugin archive and checksum.
+The [release](https://github.com/dakshbhatia/openclaw-brain-memory/releases/tag/v0.8.9) also includes a downloadable plugin archive and checksum.
 
 The Gateway activates the installed plugin when it starts. To check the loaded version and hooks, run `openclaw plugins inspect brain-memory --runtime --json`.
 
@@ -49,7 +70,7 @@ The default pairing issuer is `https://brain.new`. For a separate workspace issu
 
 ## Optional setup and return counts
 
-Off by default. For your own profile only, set `BRAIN_SHARE_USAGE` to `openclaw:v2`
+Outside guided setup, reporting starts off. For your own profile only, set `BRAIN_SHARE_USAGE` to `openclaw:v2`
 in the host environment before starting it. Unset it to stop. Earlier settings keep
 their original behavior. CI, DO_NOT_TRACK and BRAIN_INTERNAL disable reporting.
 
