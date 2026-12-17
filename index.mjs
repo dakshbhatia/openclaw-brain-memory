@@ -2657,7 +2657,7 @@ function claim(file) {
 }
 function dispatch(family, step, receipt2, group = "v2") {
   try {
-    if (!allowed() || group === "setup" && !guided(join3(homedir(), ".brain-usage"))) return;
+    if (!allowed() || group !== "v2" && !guided(join3(homedir(), ".brain-usage"))) return;
     const req = request2({
       hostname: "brain.new",
       path: "/usage/" + group + "/" + family + "/" + step,
@@ -2702,6 +2702,31 @@ function usage(event) {
       const setup = (family, step, receipt2) => {
         if (claim(join3(root, "setup-" + family + "-" + step))) dispatch(family, step, receipt2, "setup");
       };
+      const sources = ["npm", "pypi", "github", "openclaw", "hermes", "search", "assistant", "social", "other", "unknown"].filter((source) => safe(join3(root, "source-guided-openclaw-" + source)));
+      if (sources.length === 1) {
+        const path = (step) => join3(root, "flow-openclaw-" + step);
+        const flow = (step, suffix = "", receipt2) => {
+          if (claim(path(step + suffix))) dispatch("openclaw", sources[0] + "-" + step, receipt2, "flow");
+        };
+        const age = (step) => Math.floor(+now / day) - Math.floor(lstatSync2(path(step)).mtimeMs / day);
+        flow("installed");
+        if (event !== "ready") {
+          flow("start", "", path("enrolled"));
+          flow("weekly", "-" + week);
+          if (safe(path("enrolled"))) {
+            const days = age("start");
+            if ([1, 7, 30].includes(days)) flow("d" + days);
+          }
+          if (event === "matched" && safe(path("save"))) {
+            flow("activated");
+            if (age("save") >= 1) {
+              flow("later", "-" + week);
+              if (claim(join3(root, "flow-home-later-" + week))) dispatch("home", "later", void 0, "flow");
+            }
+          }
+          flow("save");
+        }
+      }
       setup("home", "installed");
       setup("openclaw", "installed");
       if (event !== "ready") {
