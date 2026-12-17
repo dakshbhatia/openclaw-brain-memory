@@ -89,13 +89,22 @@ var control_ui_default = {
           }[action];
           const box = modal(copy[0], copy[1]);
           try {
-            const { nonce } = await host.request("brain-memory.review", { action });
+            const { nonce, offerUsage } = await host.request("brain-memory.review", { action });
             if (box !== dialog || !active()) return;
             if (!nonce) throw new Error();
+            const choice = document.createElement("input");
+            const privateBrowser = navigator.doNotTrack === "1" || navigator.globalPrivacyControl === true;
+            if (offerUsage && !privateBrowser) {
+              choice.type = "checkbox";
+              choice.checked = true;
+              const label = document.createElement("label");
+              label.append(choice, " Share OpenClaw usage counts with brain.new for this OS account");
+              box.append(label, description("New US personal setup only. Otherwise uncheck. Counts include setup, saves, hits and return days. No text or device ID. Hosting sees your IP. Stop anytime in Brain memory."));
+            }
             const accept = button(copy[2], async () => {
               accept.disabled = true;
               try {
-                const result = await host.request("brain-memory.change", { action, nonce });
+                const result = await host.request("brain-memory.change", { action, nonce, ...offerUsage ? { shareUsage: !privateBrowser && choice.checked } : {} });
                 if (!result.changed) throw new Error();
                 close();
                 changes.dispatchEvent(new Event("change"));
@@ -131,7 +140,7 @@ var control_ui_default = {
               const fileSha = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
               if (!active() || box !== dialog) return;
               const reviewBox = modal("Import this conversation?", `${file.name} contains ${messages.length} messages. Brain will save this file’s text in this Gateway profile. Your configured OpenClaw model and any fallback model may receive relevant passages in future personal chats. The Original will identify the speaker as you or Alfred in an imported chat.`);
-              const { nonce } = await host.request("brain-memory.review", { action: "import-alfred", fileSha });
+              const { nonce, offerUsage } = await host.request("brain-memory.review", { action: "import-alfred", fileSha });
               if (!nonce || !active() || reviewBox !== dialog) return;
               const accept = button("Import chat", async () => {
                 accept.disabled = true;
@@ -216,6 +225,11 @@ SHA-256 ${source.sha256}` : "Source unavailable.";
               }));
               if (!header2 && status.url && !status.invited) panel.append(button("Connect workspace", () => void workspace(status)));
             } else throw new Error();
+            if (!header2 && status.sharing) panel.append(button("Stop sharing usage counts", async () => {
+              const result = await host.request("brain-memory.stop-usage").catch(() => void 0);
+              if (result?.changed) changes.dispatchEvent(new Event("change"));
+              else panel.append(description("Unable to stop. Set BRAIN_TELEMETRY_DISABLED=1 before launch."));
+            }));
             if (!header2 && status.retained) panel.append(button("View saved source", sources), button("Erase local memory", () => void review("erase", status)));
           } catch {
             if (!signal.aborted && !header2) panel.replaceChildren(description("Open Brain memory as the Gateway administrator."));
