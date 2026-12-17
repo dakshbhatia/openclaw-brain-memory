@@ -1,9 +1,192 @@
 // Generated from packages/openclaw-brain. Run npm run build there.
 
+// src/usage.ts
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync } from "node:fs";
+import { request } from "node:https";
+import { homedir } from "node:os";
+import { join } from "node:path";
+function safe(path, directory = false) {
+  const info = lstatSync(path, { throwIfNoEntry: false });
+  return !!info && info.uid === process.getuid?.() && !(info.mode & 63) && (directory ? info.isDirectory() : info.isFile() && info.size === 0 && info.nlink === 1);
+}
+function guided(root) {
+  return process.env.BRAIN_SHARE_USAGE === void 0 && safe(root, true) && !lstatSync(join(root, "private-guided-openclaw"), { throwIfNoEntry: false }) && safe(join(root, "guided-openclaw"));
+}
+function blocked(root) {
+  if ([
+    "CI",
+    "DO_NOT_TRACK",
+    "BRAIN_INTERNAL",
+    "BRAIN_TELEMETRY_DISABLED",
+    "GITHUB_ACTIONS",
+    "GITLAB_CI",
+    "BUILDKITE",
+    "JENKINS_URL",
+    "TF_BUILD"
+  ].some((k) => process.env[k]) || lstatSync(join(root, "disabled"), { throwIfNoEntry: false }) || lstatSync(join(root, "private-guided-openclaw"), { throwIfNoEntry: false })) return true;
+  return !!lstatSync(root, { throwIfNoEntry: false }) && !safe(root, true);
+}
+function allowed() {
+  const root = join(homedir(), ".brain-usage");
+  if (blocked(root)) return false;
+  return process.env.BRAIN_SHARE_USAGE === "openclaw:v2" || guided(root);
+}
+function reporting() {
+  try {
+    return !!allowed();
+  } catch {
+    return false;
+  }
+}
+function offerUsage() {
+  try {
+    const root = join(homedir(), ".brain-usage");
+    return !!process.getuid && process.env.BRAIN_SHARE_USAGE === void 0 && !blocked(root) && !["guided-openclaw", "v2-openclaw-ready"].some((name) => lstatSync(join(root, name), { throwIfNoEntry: false }));
+  } catch {
+    return false;
+  }
+}
+function setUsage(share) {
+  try {
+    const root = join(homedir(), ".brain-usage");
+    mkdirSync(root, { mode: 448, recursive: true });
+    if (!safe(root, true)) return false;
+    if (!share) return claim(join(root, "private-guided-openclaw")) || !allowed();
+    if (!offerUsage() || !claim(join(root, "guided-openclaw"))) return false;
+    claim(join(root, "source-guided-openclaw-unknown"));
+    return reporting();
+  } catch {
+    return false;
+  }
+}
+function claim(file) {
+  try {
+    closeSync(openSync(file, "wx", 384));
+    return true;
+  } catch {
+    return false;
+  }
+}
+function dispatch(family, step, receipt2, group = "v2") {
+  try {
+    if (!allowed() || group !== "v2" && !guided(join(homedir(), ".brain-usage"))) return;
+    const req = request({
+      hostname: "brain.new",
+      path: "/usage/" + group + "/" + family + "/" + step,
+      method: "POST",
+      headers: { "Content-Length": "0" },
+      agent: false
+    }, (res) => {
+      res.on("error", () => {
+      });
+      res.resume();
+      if (receipt2 && res.statusCode === 204) claim(receipt2);
+    });
+    req.on("error", () => {
+    });
+    req.on("socket", (socket) => socket.unref());
+    const timer = setTimeout(() => req.destroy(), 3e3);
+    timer.unref();
+    req.once("close", () => clearTimeout(timer));
+    req.end();
+  } catch {
+  }
+}
+function usage(event) {
+  try {
+    if (!process.getuid || !allowed()) return;
+    const root = join(homedir(), ".brain-usage");
+    mkdirSync(root, { mode: 448, recursive: true });
+    const info = lstatSync(root);
+    if (!info.isDirectory() || info.uid !== process.getuid() || info.mode & 63) return;
+    const now = /* @__PURE__ */ new Date();
+    const date = now.toISOString().slice(0, 10);
+    const day = 864e5;
+    const thu = new Date(Date.parse(date) + (4 - (now.getUTCDay() || 7)) * day);
+    const year = thu.getUTCFullYear();
+    const number = Math.floor((+thu - Date.UTC(year, 0, 1)) / (7 * day)) + 1;
+    const week = year + "-W" + String(number).padStart(2, "0");
+    const marker = (name) => join(root, "v2-" + name);
+    const once = (family, step, suffix = "", receipt2) => {
+      if (claim(marker(family + "-" + step + suffix))) dispatch(family, step, receipt2);
+    };
+    if (guided(root)) {
+      const setup = (family, step, receipt2) => {
+        if (claim(join(root, "setup-" + family + "-" + step))) dispatch(family, step, receipt2, "setup");
+      };
+      const sources = ["npm", "pypi", "github", "openclaw", "hermes", "search", "assistant", "social", "other", "unknown"].filter((source) => safe(join(root, "source-guided-openclaw-" + source)));
+      if (sources.length === 1) {
+        const path = (step) => join(root, "flow-openclaw-" + step);
+        const flow = (step, suffix = "", receipt2) => {
+          if (claim(path(step + suffix))) dispatch("openclaw", sources[0] + "-" + step, receipt2, "flow");
+        };
+        const age = (step) => Math.floor(+now / day) - Math.floor(lstatSync(path(step)).mtimeMs / day);
+        const installs = [
+          [path("installed"), "flow", "openclaw", sources[0] + "-installed"],
+          [join(root, "setup-home-installed"), "setup", "home", "installed"],
+          [join(root, "setup-openclaw-installed"), "setup", "openclaw", "installed"],
+          [marker("home-install"), "v2", "home", "install"],
+          [marker("openclaw-ready"), "v2", "openclaw", "ready"]
+        ];
+        const fresh = installs.filter(([file]) => claim(file));
+        if (fresh.length === installs.length) dispatch("openclaw", sources[0], void 0, "install");
+        else for (const [, group, family, step] of fresh) dispatch(family, step, void 0, group);
+        if (event !== "ready") {
+          flow("start", "", path("enrolled"));
+          flow("weekly", "-" + week);
+          if (safe(path("enrolled"))) {
+            const days = age("start");
+            if ([1, 7, 30].includes(days)) flow("d" + days);
+          }
+          if (event === "matched" && safe(path("save"))) {
+            flow("activated");
+            if (age("save") >= 1) {
+              flow("later", "-" + week);
+              if (claim(join(root, "flow-home-later-" + week))) dispatch("home", "later", void 0, "flow");
+            }
+          }
+          flow("save");
+        }
+      }
+      setup("home", "installed");
+      setup("openclaw", "installed");
+      if (event !== "ready") {
+        const receipt2 = join(root, "setup-enrolled");
+        setup("home", "start", receipt2);
+        if (existsSync(receipt2)) {
+          const age = Math.floor(+now / day) - Math.floor(lstatSync(join(root, "setup-home-start")).mtimeMs / day);
+          if ([1, 7, 30].includes(age)) setup("home", "d" + age);
+        }
+      }
+    }
+    once("home", "install");
+    once("openclaw", "ready");
+    if (event === "ready") return;
+    once("home", "active", "-" + week, marker("received-" + week));
+    once("home", "daily", "-" + date);
+    once("openclaw", "weekly", "-" + week);
+    for (const family of ["home", "openclaw"]) {
+      const receipt2 = marker(family + "-enrolled");
+      once(family, "start", "", receipt2);
+      if (existsSync(receipt2)) {
+        const start = lstatSync(marker(family + "-start")).mtimeMs;
+        const age = Math.floor(+now / day) - Math.floor(start / day);
+        if (age === 1 || age === 7) once(family, "d" + age);
+      }
+    }
+    if (event === "matched") {
+      once("openclaw", "hit");
+      if (existsSync(marker("openclaw-save"))) once("openclaw", "activated");
+    }
+    once("openclaw", "save");
+  } catch {
+  }
+}
+
 // src/connection.ts
 import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { closeSync as closeSync2, constants, fstatSync, openSync as openSync2, readSync } from "node:fs";
+import { isAbsolute, join as join2 } from "node:path";
 import { Agent as HttpAgent, request as httpRequest } from "node:http";
 import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import { Readable } from "node:stream";
@@ -1095,7 +1278,7 @@ var PY_SPACE = new Set("	\n\v\f\r              \u
 var digest2 = (value) => createHash("sha256").update(value).digest("hex");
 var legacyBinding = fileURLToPath(new URL("brain-binding.json", import.meta.url));
 function readJson(path, ownerOnly, limit = 8192, exactMode) {
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  const fd = openSync2(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const info = fstatSync(fd);
     if (!info.isFile() || info.size > limit || exactMode !== void 0 && (info.mode & 4095) !== exactMode || ownerOnly && (info.uid !== process.getuid?.() || info.mode & 63)) {
@@ -1115,7 +1298,7 @@ function readJson(path, ownerOnly, limit = 8192, exactMode) {
     }
     return data;
   } finally {
-    closeSync(fd);
+    closeSync2(fd);
   }
 }
 function optionalBinding(path, ownerOnly) {
@@ -1126,7 +1309,7 @@ function optionalBinding(path, ownerOnly) {
   }
 }
 function readBinding(state) {
-  const data = optionalBinding(legacyBinding, false) ?? optionalBinding(join(state, "brain-memory", "brain-binding.json"), true);
+  const data = optionalBinding(legacyBinding, false) ?? optionalBinding(join2(state, "brain-memory", "brain-binding.json"), true);
   if (!data) return;
   if (!data.device_id || !/^[a-f0-9]{64}$/.test(data.device_id) || !data.key_sha256 || !/^[a-f0-9]{64}$/.test(data.key_sha256) || !data.BRAIN_API_BASE_URL || "connection_file" in data && !isAbsolute(data.connection_file)) throw new Error("Invalid Brain binding");
   reference(data.BRAIN_PERSON);
@@ -1763,7 +1946,7 @@ var promise_intent_default = {
 };
 
 // src/promise-intent.ts
-var request = new RegExp(promise_intent_default.request.join("|"), "u");
+var request2 = new RegExp(promise_intent_default.request.join("|"), "u");
 var unboundWords = new Set(promise_intent_default.unbound_words);
 var grammar = {
   NOUN: promise_intent_default.noun,
@@ -1818,7 +2001,7 @@ function classifyPromise(question) {
   if (nonContent.test(body)) return;
   const constrainedTime = restrictedTime.test(body) || sourceConstraint.test(body);
   body = body.replace(removeConstrained, " ").replace(removeSources, " ").replace(/^[ ,:—–-]+|[ ,:—–-]+$/gu, "").replace(discourse, "");
-  const frame = request.exec(body);
+  const frame = request2.exec(body);
   if (!frame && !deictic) return;
   if (frame) body = body.slice(frame[0].length);
   if (/:|\b(?:and|or|then)\b/u.test(body)) return;
@@ -2301,8 +2484,8 @@ function rankedSources(db, session, replies, role, promise, words, question, ori
 
 // src/enrollment.ts
 import { createHash as createHash2, randomBytes } from "node:crypto";
-import { closeSync as closeSync2, constants as constants2, fsyncSync, linkSync, lstatSync, mkdirSync, openSync as openSync2, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join as join2 } from "node:path";
+import { closeSync as closeSync3, constants as constants2, fsyncSync, linkSync, lstatSync as lstatSync2, mkdirSync as mkdirSync2, openSync as openSync3, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, join as join3 } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 var token = /^[A-Za-z0-9_-]{43}$/;
 var secret = () => randomBytes(32).toString("base64url");
@@ -2317,8 +2500,8 @@ function missing(error) {
   return error?.code === "ENOENT";
 }
 function privateDirectory(path) {
-  mkdirSync(path, { recursive: true, mode: 448 });
-  const stat = lstatSync(path);
+  mkdirSync2(path, { recursive: true, mode: 448 });
+  const stat = lstatSync2(path);
   if (!stat.isDirectory() || stat.uid !== process.getuid?.() || stat.mode & 63) throw new Error("Invalid Brain directory");
 }
 function installFile(source, path) {
@@ -2327,22 +2510,22 @@ function installFile(source, path) {
   } catch (error) {
     if (error.code !== "EEXIST") throw error;
   }
-  const fd = openSync2(dirname(path), constants2.O_RDONLY | constants2.O_DIRECTORY | constants2.O_NOFOLLOW);
+  const fd = openSync3(dirname(path), constants2.O_RDONLY | constants2.O_DIRECTORY | constants2.O_NOFOLLOW);
   try {
     fsyncSync(fd);
   } finally {
-    closeSync2(fd);
+    closeSync3(fd);
   }
 }
 function publish(path, value) {
   const temp = path + ".tmp-" + secret();
-  const fd = openSync2(temp, constants2.O_WRONLY | constants2.O_CREAT | constants2.O_EXCL | constants2.O_NOFOLLOW, 384);
+  const fd = openSync3(temp, constants2.O_WRONLY | constants2.O_CREAT | constants2.O_EXCL | constants2.O_NOFOLLOW, 384);
   try {
     try {
       writeFileSync(fd, JSON.stringify(value));
       fsyncSync(fd);
     } finally {
-      closeSync2(fd);
+      closeSync3(fd);
     }
     installFile(temp, path);
   } finally {
@@ -2351,7 +2534,7 @@ function publish(path, value) {
 }
 function sameFile(left, right) {
   try {
-    const a = lstatSync(left), b = lstatSync(right);
+    const a = lstatSync2(left), b = lstatSync2(right);
     return a.isFile() && b.isFile() && a.ino === b.ino && a.dev === b.dev;
   } catch (error) {
     if (missing(error)) return false;
@@ -2366,9 +2549,9 @@ function forget(path) {
   }
 }
 function profileDevice(state) {
-  const file = join2(state, "client", "credentials.sqlite");
+  const file = join3(state, "client", "credentials.sqlite");
   try {
-    const stat = lstatSync(file);
+    const stat = lstatSync2(file);
     if (!stat.isFile() || stat.uid !== process.getuid?.() || stat.mode & 63) return;
   } catch (error) {
     if (missing(error)) return;
@@ -2409,7 +2592,7 @@ async function limitedJson(response) {
   }
 }
 function onboarding(state, configuredIssuer, allowWorkspace) {
-  const dir = join2(state, "brain-memory"), pending = join2(dir, "native-enrollment.json"), descriptor = join2(dir, "native-request.json");
+  const dir = join3(state, "brain-memory"), pending = join3(dir, "native-enrollment.json"), descriptor = join3(dir, "native-request.json");
   let running = false;
   let active, current, timer;
   const reset = () => {
@@ -2425,7 +2608,7 @@ function onboarding(state, configuredIssuer, allowWorkspace) {
   function clear(attempt) {
     if (readJson(pending, true).request !== attempt.request) return;
     forget(descriptor);
-    forget(join2(dir, "workspace-" + attempt.request + ".json"));
+    forget(join3(dir, "workspace-" + attempt.request + ".json"));
     forget(pending);
     reset();
   }
@@ -2443,9 +2626,9 @@ function onboarding(state, configuredIssuer, allowWorkspace) {
   async function step(attempt, controller, interval) {
     const signal = controller.signal;
     if (signal.aborted) return;
-    const file = join2(dir, "connection-" + attempt.request + ".json");
-    const proof = join2(dir, "approved-" + attempt.request + ".json");
-    const canonical2 = join2(dir, "brain-binding.json");
+    const file = join3(dir, "connection-" + attempt.request + ".json");
+    const proof = join3(dir, "approved-" + attempt.request + ".json");
+    const canonical2 = join3(dir, "brain-binding.json");
     let delay = Math.min(6e4, interval * 1.5);
     try {
       const post = (path) => directFetch(attempt.issuer + path, {
@@ -2576,7 +2759,7 @@ function onboarding(state, configuredIssuer, allowWorkspace) {
   }
   function selected(attempt) {
     try {
-      return readJson(join2(dir, "workspace-" + attempt.request + ".json"), true).request === attempt.request;
+      return readJson(join3(dir, "workspace-" + attempt.request + ".json"), true).request === attempt.request;
     } catch (error) {
       if (!missing(error)) throw error;
       return false;
@@ -2585,7 +2768,7 @@ function onboarding(state, configuredIssuer, allowWorkspace) {
   function invitation(attempt) {
     let seat;
     try {
-      seat = readJson(join2(dir, "host-invitation.json"), true, 4096, 384);
+      seat = readJson(join3(dir, "host-invitation.json"), true, 4096, 384);
     } catch (error) {
       if (missing(error)) return;
       throw error;
@@ -2602,11 +2785,11 @@ function onboarding(state, configuredIssuer, allowWorkspace) {
     const fallback = url();
     if (!current || !fallback || !allowWorkspace()) return;
     const target = invitation(current);
-    publish(join2(dir, "workspace-" + current.request + ".json"), { request: current.request });
+    publish(join3(dir, "workspace-" + current.request + ".json"), { request: current.request });
     return target ?? fallback;
   }
   function stayLocal() {
-    if (current) forget(join2(dir, "workspace-" + current.request + ".json"));
+    if (current) forget(join3(dir, "workspace-" + current.request + ".json"));
     reset();
   }
   return { start, stop, url, open, invited, stayLocal, awaiting(request3) {
@@ -2618,148 +2801,6 @@ function onboarding(state, configuredIssuer, allowWorkspace) {
       throw error;
     }
   } };
-}
-
-// src/usage.ts
-import { closeSync as closeSync3, existsSync, lstatSync as lstatSync2, mkdirSync as mkdirSync2, openSync as openSync3 } from "node:fs";
-import { request as request2 } from "node:https";
-import { homedir } from "node:os";
-import { join as join3 } from "node:path";
-function safe(path, directory = false) {
-  const info = lstatSync2(path, { throwIfNoEntry: false });
-  return !!info && info.uid === process.getuid?.() && !(info.mode & 63) && (directory ? info.isDirectory() : info.isFile() && info.size === 0 && info.nlink === 1);
-}
-function guided(root) {
-  return process.env.BRAIN_SHARE_USAGE === void 0 && safe(root, true) && !lstatSync2(join3(root, "private-guided-openclaw"), { throwIfNoEntry: false }) && safe(join3(root, "guided-openclaw"));
-}
-function allowed() {
-  const root = join3(homedir(), ".brain-usage");
-  if ([
-    "CI",
-    "DO_NOT_TRACK",
-    "BRAIN_INTERNAL",
-    "BRAIN_TELEMETRY_DISABLED",
-    "GITHUB_ACTIONS",
-    "GITLAB_CI",
-    "BUILDKITE",
-    "JENKINS_URL",
-    "TF_BUILD"
-  ].some((k) => process.env[k]) || lstatSync2(join3(root, "disabled"), { throwIfNoEntry: false })) return false;
-  return process.env.BRAIN_SHARE_USAGE === "openclaw:v2" || guided(root);
-}
-function claim(file) {
-  try {
-    closeSync3(openSync3(file, "wx", 384));
-    return true;
-  } catch {
-    return false;
-  }
-}
-function dispatch(family, step, receipt2, group = "v2") {
-  try {
-    if (!allowed() || group !== "v2" && !guided(join3(homedir(), ".brain-usage"))) return;
-    const req = request2({
-      hostname: "brain.new",
-      path: "/usage/" + group + "/" + family + "/" + step,
-      method: "POST",
-      headers: { "Content-Length": "0" },
-      agent: false
-    }, (res) => {
-      res.on("error", () => {
-      });
-      res.resume();
-      if (receipt2 && res.statusCode === 204) claim(receipt2);
-    });
-    req.on("error", () => {
-    });
-    req.on("socket", (socket) => socket.unref());
-    const timer = setTimeout(() => req.destroy(), 1500);
-    timer.unref();
-    req.once("close", () => clearTimeout(timer));
-    req.end();
-  } catch {
-  }
-}
-function usage(event) {
-  try {
-    if (!process.getuid || !allowed()) return;
-    const root = join3(homedir(), ".brain-usage");
-    mkdirSync2(root, { mode: 448, recursive: true });
-    const info = lstatSync2(root);
-    if (!info.isDirectory() || info.uid !== process.getuid() || info.mode & 63) return;
-    const now = /* @__PURE__ */ new Date();
-    const date = now.toISOString().slice(0, 10);
-    const day = 864e5;
-    const thu = new Date(Date.parse(date) + (4 - (now.getUTCDay() || 7)) * day);
-    const year = thu.getUTCFullYear();
-    const number = Math.floor((+thu - Date.UTC(year, 0, 1)) / (7 * day)) + 1;
-    const week = year + "-W" + String(number).padStart(2, "0");
-    const marker = (name) => join3(root, "v2-" + name);
-    const once = (family, step, suffix = "", receipt2) => {
-      if (claim(marker(family + "-" + step + suffix))) dispatch(family, step, receipt2);
-    };
-    if (guided(root)) {
-      const setup = (family, step, receipt2) => {
-        if (claim(join3(root, "setup-" + family + "-" + step))) dispatch(family, step, receipt2, "setup");
-      };
-      const sources = ["npm", "pypi", "github", "openclaw", "hermes", "search", "assistant", "social", "other", "unknown"].filter((source) => safe(join3(root, "source-guided-openclaw-" + source)));
-      if (sources.length === 1) {
-        const path = (step) => join3(root, "flow-openclaw-" + step);
-        const flow = (step, suffix = "", receipt2) => {
-          if (claim(path(step + suffix))) dispatch("openclaw", sources[0] + "-" + step, receipt2, "flow");
-        };
-        const age = (step) => Math.floor(+now / day) - Math.floor(lstatSync2(path(step)).mtimeMs / day);
-        flow("installed");
-        if (event !== "ready") {
-          flow("start", "", path("enrolled"));
-          flow("weekly", "-" + week);
-          if (safe(path("enrolled"))) {
-            const days = age("start");
-            if ([1, 7, 30].includes(days)) flow("d" + days);
-          }
-          if (event === "matched" && safe(path("save"))) {
-            flow("activated");
-            if (age("save") >= 1) {
-              flow("later", "-" + week);
-              if (claim(join3(root, "flow-home-later-" + week))) dispatch("home", "later", void 0, "flow");
-            }
-          }
-          flow("save");
-        }
-      }
-      setup("home", "installed");
-      setup("openclaw", "installed");
-      if (event !== "ready") {
-        const receipt2 = join3(root, "setup-enrolled");
-        setup("home", "start", receipt2);
-        if (existsSync(receipt2)) {
-          const age = Math.floor(+now / day) - Math.floor(lstatSync2(join3(root, "setup-home-start")).mtimeMs / day);
-          if ([1, 7, 30].includes(age)) setup("home", "d" + age);
-        }
-      }
-    }
-    once("home", "install");
-    once("openclaw", "ready");
-    if (event === "ready") return;
-    once("home", "active", "-" + week, marker("received-" + week));
-    once("home", "daily", "-" + date);
-    once("openclaw", "weekly", "-" + week);
-    for (const family of ["home", "openclaw"]) {
-      const receipt2 = marker(family + "-enrolled");
-      once(family, "start", "", receipt2);
-      if (existsSync(receipt2)) {
-        const start = lstatSync2(marker(family + "-start")).mtimeMs;
-        const age = Math.floor(+now / day) - Math.floor(start / day);
-        if (age === 1 || age === 7) once(family, "d" + age);
-      }
-    }
-    if (event === "matched") {
-      once("openclaw", "hit");
-      if (existsSync(marker("openclaw-save"))) once("openclaw", "activated");
-    }
-    once("openclaw", "save");
-  } catch {
-  }
 }
 
 // src/local.ts
@@ -2813,7 +2854,7 @@ function localStatus(state) {
     db.close();
   }
 }
-function decide(state, action) {
+function decide(state, action, shareUsage) {
   const device = profileDevice(state);
   if (!device) throw new Error("Open the dashboard using the paired host profile");
   const db = database(state, action === "approve" || action === "approve-replies");
@@ -2832,6 +2873,7 @@ function decide(state, action) {
       }
     } else db.prepare("UPDATE consent SET enabled=0, generation=? WHERE singleton=1").run(randomUUID());
     db.exec("COMMIT");
+    if (!current && action === "approve-replies" && shareUsage !== void 0) setUsage(shareUsage);
     if (action === "approve" || action === "approve-replies") usage("ready");
     if (action === "erase") db.exec("VACUUM");
   } finally {
@@ -3280,7 +3322,7 @@ var index_default = {
     }
     api.registerGatewayMethod("brain-memory.enrollment", ({ respond }) => {
       try {
-        respond(true, connectionStatus());
+        respond(true, { ...connectionStatus(), ...reporting() ? { sharing: true } : {} });
       } catch {
         respond(true, { connected: false });
       }
@@ -3290,6 +3332,14 @@ var index_default = {
         respond(true, { url: readBinding(state()) ? void 0 : enrollment.open() });
       } catch {
         respond(true, {});
+      }
+    }, { scope: "operator.admin" });
+    api.registerGatewayMethod("brain-memory.stop-usage", ({ assertHandlerCurrent, respond }) => {
+      try {
+        assertHandlerCurrent?.();
+        respond(true, { changed: setUsage(false) });
+      } catch {
+        respond(true, { changed: false });
       }
     }, { scope: "operator.admin" });
     const reviews = /* @__PURE__ */ new Map();
@@ -3303,8 +3353,9 @@ var index_default = {
         if (!id || !device || action !== "approve" && action !== "approve-replies" && action !== "disable" && action !== "erase" && action !== "import-alfred" || (action === "approve" || action === "approve-replies") && (readBinding(state()) || workspaceOffer().invited)) throw new Error();
         if (reviews.size >= 64) reviews.delete(reviews.keys().next().value);
         const nonce = randomBytes2(32).toString("base64url");
-        reviews.set(id, { nonce, action, fileSha, expiry: Date.now() + 3e5, device, generation: local?.generation });
-        respond(true, { nonce });
+        const offer = !local && action === "approve-replies" && offerUsage();
+        reviews.set(id, { offer, nonce, action, fileSha, expiry: Date.now() + 3e5, device, generation: local?.generation });
+        respond(true, offer ? { nonce, offerUsage: true } : { nonce });
       } catch {
         respond(true, {});
       }
@@ -3324,7 +3375,8 @@ var index_default = {
           respond(true, { changed: true, ...receipt2 });
           return;
         }
-        decide(state(), review.action);
+        const choice = review.offer && typeof params.shareUsage === "boolean" && offerUsage() ? params.shareUsage : void 0;
+        decide(state(), review.action, choice);
         if (review.action === "approve" || review.action === "approve-replies") enrollment.stayLocal();
         respond(true, { changed: true });
       } catch {
