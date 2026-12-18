@@ -1,11 +1,19 @@
 # Brain Memory for OpenClaw
 
-**Adding memory to an app?** Use the [Brain app SDK](https://brain.new/docs/agent.md).
-Install `brain-new` from PyPI or npm. In Python, import `brain`. The PyPI package
-named `brain` is unrelated. Save in the app, restart it and open a citation to
-check the original message. Keep the developer’s personal chat profile separate.
+Give your personal OpenClaw terminal chats memory across sessions. After you
+approve, the plugin saves eligible direct messages and final replies on your
+Gateway computer. A citation opens the original words and the recorded speaker.
+Use OpenClaw 2026.12.3 or later.
 
-Brain gives a personal OpenClaw TUI cited recall across chats. On a new profile, the TypeScript plugin keeps memory on the computer running your Gateway. After you approve, it saves eligible direct user messages and visible final assistant replies with their speaker. Later chats can quote the saved Original. Requires OpenClaw 2026.12.3 or later.
+**Adding memory to an app?** Install `brain-new` from PyPI or npm in the app.
+Python imports `brain`. The PyPI package named `brain` is unrelated.
+Follow the [app guide](https://brain.new/docs/agent.md) to save a message,
+restart, open the citation and check that another user sees nothing.
+Leave the developer’s personal profile unchanged.
+
+**Check it after setup.** In a personal TUI chat, say “I’ll bring a red kite
+to the picnic.” Enter `/new` and ask “What did I say I’d do?” Check that the
+Original shows your promise with you as the speaker.
 
 ## Install
 
@@ -26,7 +34,14 @@ The Gateway activates the installed plugin when it starts. To check the loaded v
 
 ## Use local memory
 
-In the owner dashboard, click **Add Brain**, review the local storage and model access, and click **Approve**. Your OpenClaw model and any fallback model you configure may receive relevant quoted passages. OpenClaw can reuse the assembled prompt if it switches providers during a turn. In the paired personal TUI, say something you want to use later. After the assistant makes a commitment, enter `/new` and ask **what did you say you’d do?** For this direct request Brain displays the most recent matching Original with its speaker and source in the TUI. OpenClaw can deliver the saved quote without calling a model. A separate question about what you promised looks up your own words. To revisit an earlier answer, ask “What did you say about the lantern ferry pickup?” using the topic from your own earlier question. When one saved question matches and has a verified reply, Brain quotes the reply or a cited excerpt. Open the Original to see the complete text.
+In the owner dashboard, click **Add Brain**, review the local storage and model access, and click **Approve**. Your OpenClaw model and any fallback model you configure may receive relevant quoted passages. OpenClaw can reuse the assembled prompt if it switches providers during a turn.
+
+1. In the paired personal TUI, say “I’ll bring a red kite to the picnic.”
+2. Enter `/new` and ask “What did I say I’d do?”
+3. Check the speaker and exact promise in the cited Original. To check an assistant
+   commitment instead, ask “What did you say you’d do?” after the assistant makes one.
+
+OpenClaw can deliver these quotes without calling a model. To revisit an earlier answer, ask “What did you say about the lantern ferry pickup?” using the topic from your own earlier question. When one saved question matches and has a verified reply, Brain quotes the reply or a cited excerpt. Open the Original to see the complete text.
 
 You can paste a complete saved message in quotation marks and ask about it. Brain supplies matching Originals and their recorded senders to OpenClaw’s normal answer model. A sender can quote someone else.
 
