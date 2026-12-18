@@ -1,5 +1,10 @@
 # Brain Memory for OpenClaw
 
+**Adding memory to an app?** Use the [Brain app SDK](https://brain.new/docs/agent.md).
+Install `brain-new` from PyPI or npm. In Python, import `brain`. The PyPI package
+named `brain` is unrelated. Save in the app, restart it and open a citation to
+check the original message. Keep the developer’s personal chat profile separate.
+
 Brain gives a personal OpenClaw TUI cited recall across chats. On a new profile, the TypeScript plugin keeps memory on the computer running your Gateway. After you approve, it saves eligible direct user messages and visible final assistant replies with their speaker. Later chats can quote the saved Original. Requires OpenClaw 2026.12.3 or later.
 
 ## Install
