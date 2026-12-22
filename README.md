@@ -1,5 +1,11 @@
 # Brain Memory for OpenClaw
 
+Brain is memory for AI agents and apps: every line it recalls opens the exact words it came from.
+
+```sh
+openclaw plugins install clawhub:@dakshbhatia/brain-memory
+```
+
 Give your personal OpenClaw terminal chats memory across sessions. After you
 approve, the plugin saves eligible direct messages and final replies on your
 Gateway computer. A citation opens the original words and the recorded speaker.
@@ -15,9 +21,9 @@ Leave the developer’s personal profile unchanged.
 to the picnic.” Enter `/new` and ask “What did I say I’d do?” Check that the
 Original shows your promise with you as the speaker.
 
-## Install
+## Install from Git
 
-Run this in the personal OpenClaw profile that will use Brain. OpenClaw asks you to review the source and its conversation-read capability.
+The ClawHub command above is the shortest route. To pin the Git release instead, run this in the personal OpenClaw profile that will use Brain. OpenClaw asks you to review the source and its conversation-read capability.
 
 ```sh
 openclaw plugins install git:github.com/dakshbhatia/openclaw-brain-memory@v0.8.11
