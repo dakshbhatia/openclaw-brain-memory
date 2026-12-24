@@ -2,6 +2,7 @@
 
 // src/usage.ts
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { request } from "node:https";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -54,6 +55,7 @@ function setUsage(share) {
     if (!share) return claim(join(root, "private-guided-openclaw")) || !allowed();
     if (!offerUsage() || !claim(join(root, "guided-openclaw"))) return false;
     claim(join(root, "source-guided-openclaw-unknown"));
+    claim(join(root, "system-guided-openclaw"));
     return reporting();
   } catch {
     return false;
@@ -92,7 +94,7 @@ function dispatch(family, step, receipt2, group = "v2") {
   } catch {
   }
 }
-function usage(event) {
+function usage(event, state) {
   try {
     if (!process.getuid || !allowed()) return;
     const root = join(homedir(), ".brain-usage");
@@ -116,6 +118,29 @@ function usage(event) {
       };
       const sources = ["npm", "pypi", "github", "openclaw", "hermes", "search", "assistant", "social", "other", "unknown"].filter((source) => safe(join(root, "source-guided-openclaw-" + source)));
       if (sources.length === 1) {
+        if (safe(join(root, "system-guided-openclaw"))) {
+          const system = process.platform === "darwin" ? "mac" : process.platform === "linux" ? "linux" : process.platform === "win32" ? "windows" : "other";
+          const progress = (step) => join(root, "progress-openclaw-" + step);
+          const count3 = (step, receipt2) => {
+            if (claim(progress(step))) dispatch("openclaw", sources[0] + "-" + system + "-" + step, receipt2, "progress");
+          };
+          count3("ready");
+          if (event !== "ready") {
+            count3("start");
+            const saved = progress("saved-" + createHash("sha256").update(state).digest("hex"));
+            if (event === "matched" && safe(saved)) {
+              const accepted = progress("accepted");
+              count3("recall", accepted);
+              if (safe(progress("recall"))) {
+                const age2 = Math.floor(+now / day) - Math.floor(lstatSync(progress("recall")).mtimeMs / day);
+                if (age2 > 0) count3("later");
+                if (safe(accepted) && [1, 3, 7, 14, 30].includes(age2)) count3("d" + age2);
+              }
+            }
+            claim(saved);
+            count3("save");
+          }
+        }
         const path = (step) => join(root, "flow-openclaw-" + step);
         const flow = (step, suffix = "", receipt2) => {
           if (claim(path(step + suffix))) dispatch("openclaw", sources[0] + "-" + step, receipt2, "flow");
@@ -184,7 +209,7 @@ function usage(event) {
 }
 
 // src/connection.ts
-import { createHash } from "node:crypto";
+import { createHash as createHash2 } from "node:crypto";
 import { closeSync as closeSync2, constants, fstatSync, openSync as openSync2, readSync } from "node:fs";
 import { isAbsolute, join as join2 } from "node:path";
 import { Agent as HttpAgent, request as httpRequest } from "node:http";
@@ -1219,13 +1244,18 @@ var SECRETS = [
   ["bearer_token", /\b(bearer[ \t\n\r\f\v]+)(?=[A-Za-z0-9._~+\/=-]*[0-9])[A-Za-z0-9._~+\/=-]{20,}/gi, "\\1{mark}"],
   ["basic_auth", /\b(basic[ \t\n\r\f\v]+)(?=[A-Za-z0-9+\/]*[0-9+\/])[A-Za-z0-9+\/]{12,}={0,2}/gi, "\\1{mark}"]
 ];
+var ONE_PASS = {
+  jwt: /\beyJ[A-Za-z0-9_-]{8,}(\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})?/g
+};
 function redact(text2) {
   if (typeof text2 !== "string") throw new TypeError("exhaust_text_invalid");
   const counts = {};
   let value = text2;
   for (const [kind, pattern2, template] of SECRETS) {
     const expanded = template.replace("{mark}", `[redacted:${kind}]`);
-    value = value.replace(pattern2, (_match, ...groups) => {
+    const onePass = ONE_PASS[kind];
+    value = value.replace(onePass ?? pattern2, (match, ...groups) => {
+      if (onePass && groups[0] === void 0) return match;
       counts[kind] = (counts[kind] ?? 0) + 1;
       return expanded.replace(/\\(\d)/g, (_, number) => String(groups[Number(number) - 1] ?? ""));
     });
@@ -1275,7 +1305,7 @@ function splitAt(text2, limit, separators) {
 var PY_SPACE = new Set("	\n\v\f\r              \u2028\u2029  　");
 
 // src/connection.ts
-var digest2 = (value) => createHash("sha256").update(value).digest("hex");
+var digest2 = (value) => createHash2("sha256").update(value).digest("hex");
 var legacyBinding = fileURLToPath(new URL("brain-binding.json", import.meta.url));
 function readJson(path, ownerOnly, limit = 8192, exactMode) {
   const fd = openSync2(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -2483,13 +2513,13 @@ function rankedSources(db, session, replies, role, promise, words, question, ori
 }
 
 // src/enrollment.ts
-import { createHash as createHash2, randomBytes } from "node:crypto";
+import { createHash as createHash3, randomBytes } from "node:crypto";
 import { closeSync as closeSync3, constants as constants2, fsyncSync, linkSync, lstatSync as lstatSync2, mkdirSync as mkdirSync2, openSync as openSync3, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join as join3 } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 var token = /^[A-Za-z0-9_-]{43}$/;
 var secret = () => randomBytes(32).toString("base64url");
-var challenge = (verifier) => createHash2("sha256").update(verifier).digest("base64url");
+var challenge = (verifier) => createHash3("sha256").update(verifier).digest("base64url");
 function trustedOrigin(value) {
   if (!/^https?:\/\/[A-Za-z0-9.:-]+\/?$/.test(value)) throw new Error("Invalid Brain issuer");
   const url = new URL(value);
@@ -2874,7 +2904,7 @@ function decide(state, action, shareUsage) {
     } else db.prepare("UPDATE consent SET enabled=0, generation=? WHERE singleton=1").run(randomUUID());
     db.exec("COMMIT");
     if (!current && action === "approve-replies" && shareUsage !== void 0) setUsage(shareUsage);
-    if (action === "approve" || action === "approve-replies") usage("ready");
+    if (action === "approve" || action === "approve-replies") usage("ready", state);
     if (action === "erase") db.exec("VACUUM");
   } finally {
     db.close();
@@ -3074,7 +3104,7 @@ function localTurn(state, arrived, device, session, key, body) {
         for (const item of group?.items ?? []) cite.run(key, item.number, item.source, item.start, item.end);
       }
       db.exec("COMMIT");
-      if (!existing) usage(group?.items.length ? "matched" : "save");
+      if (!existing) usage(group?.items.length ? "matched" : "save", state);
       return group?.context ?? changedMatches;
     }
     if (existing) {
@@ -3123,7 +3153,7 @@ function localTurn(state, arrived, device, session, key, body) {
     }
     insertSource(db, key, session, body, "user", key, null);
     db.exec("COMMIT");
-    usage(quotes.length ? "matched" : "save");
+    usage(quotes.length ? "matched" : "save", state);
     return withRelations(db, key, heading, quotes) ?? missingActor;
   } finally {
     db.close();
@@ -3155,7 +3185,7 @@ function directAuthorship(state, generation, device, session, key, body, quote, 
       db.prepare("INSERT INTO direct_answers VALUES(?)").run(key);
     }
     db.exec("COMMIT");
-    if (!saved) usage(rows.length ? "matched" : "save");
+    if (!saved) usage(rows.length ? "matched" : "save", state);
     return attributionText(rows, only);
   } finally {
     db.close();
@@ -3228,7 +3258,7 @@ function directPastReply(state, generation, device, session, key, body, topic) {
       db.prepare("INSERT INTO direct_answers VALUES(?)").run(key);
     }
     db.exec("COMMIT");
-    if (!saved) usage("matched");
+    if (!saved) usage("matched", state);
     const bytes2 = Buffer.from(reply.text);
     const shown = renderOriginal("Assistant · Earlier reply", reply.id, 1, 0, end, bytes2.subarray(0, end).toString(), end === bytes2.length);
     return end === bytes2.length ? shown : shown + "\nOpen this source in Brain memory in the dashboard for the complete original.";

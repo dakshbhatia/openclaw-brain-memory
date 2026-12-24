@@ -99,7 +99,7 @@ var control_ui_default = {
               choice.checked = true;
               const label = document.createElement("label");
               label.append(choice, " Share OpenClaw usage counts with brain.new for this OS account");
-              box.append(label, description("New US personal setup only. Otherwise uncheck. Counts include setup, saves, hits and return days. No text or device ID. Hosting sees your IP. Stop anytime in Brain memory."));
+              box.append(label, description("New US personal setup only. Otherwise uncheck. Counts include setup source, OS family, saves, recalls and returns on days 1, 3, 7, 14 and 30. No text or device ID. Hosting sees your IP. Stop anytime in Brain memory."));
             }
             const accept = button(copy[2], async () => {
               accept.disabled = true;

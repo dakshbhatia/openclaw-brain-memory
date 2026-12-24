@@ -26,7 +26,7 @@ Original shows your promise with you as the speaker.
 The ClawHub command above is the shortest route. To pin the Git release instead, run this in the personal OpenClaw profile that will use Brain. OpenClaw asks you to review the source and its conversation-read capability.
 
 ```sh
-openclaw plugins install git:github.com/dakshbhatia/openclaw-brain-memory@v0.8.11
+openclaw plugins install git:github.com/dakshbhatia/openclaw-brain-memory@v0.8.13
 ```
 
 **Share OpenClaw usage counts** is checked in **Add Brain** for new personal
@@ -34,7 +34,7 @@ setups. Uncheck it for a private setup, outside the US or on a shared machine.
 Both choices give you the same features.
 [What gets counted](#usage-counts)
 
-The [release](https://github.com/dakshbhatia/openclaw-brain-memory/releases/tag/v0.8.11) also includes a downloadable plugin archive and checksum.
+The [release](https://github.com/dakshbhatia/openclaw-brain-memory/releases/tag/v0.8.13) also includes a downloadable plugin archive and checksum.
 
 The Gateway activates the installed plugin when it starts. To check the loaded version and hooks, run `openclaw plugins inspect brain-memory --runtime --json`.
 
@@ -79,6 +79,8 @@ The default pairing issuer is `https://brain.new`. For a separate workspace issu
 [Brain setup and privacy guide](https://brain.new/integrations/openclaw/) · [OpenClaw plugin installation](https://docs.openclaw.ai/cli/plugins/install)
 
 ## Usage counts
+
+New setups include the broad setup source, OS family and client. The first successful recall must follow an earlier save in that profile. Later recalls are counted once on another UTC date and on days 1, 3, 7, 14 and 30 after that first recall. No profile identifier leaves the machine.
 
 Choose **Stop sharing usage counts** in the dashboard to stop reporting
 for this plugin in your OS account. The setting is independent of saving
