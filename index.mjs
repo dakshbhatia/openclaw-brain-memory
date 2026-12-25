@@ -106,8 +106,8 @@ function usage(event, state) {
     const day = 864e5;
     const thu = new Date(Date.parse(date) + (4 - (now.getUTCDay() || 7)) * day);
     const year = thu.getUTCFullYear();
-    const number = Math.floor((+thu - Date.UTC(year, 0, 1)) / (7 * day)) + 1;
-    const week = year + "-W" + String(number).padStart(2, "0");
+    const number2 = Math.floor((+thu - Date.UTC(year, 0, 1)) / (7 * day)) + 1;
+    const week = year + "-W" + String(number2).padStart(2, "0");
     const marker = (name) => join(root, "v2-" + name);
     const once = (family, step, suffix = "", receipt2) => {
       if (claim(marker(family + "-" + step + suffix))) dispatch(family, step, receipt2);
@@ -348,16 +348,16 @@ function chatMemoryOntology(raw) {
 }
 function chatMemoryProduct(raw) {
   const row = object(raw, ["name"], ["about", "pack", "ontology"]);
-  const plain = (value, max) => {
+  const plain2 = (value, max) => {
     requireValue(typeof value === "string" && value.length <= max && !/[\u0000-\u0008\u000b-\u001f]/.test(value));
     return value;
   };
-  const name = plain(row.name, 80);
+  const name = plain2(row.name, 80);
   requireValue(name.length >= 1);
   requireValue(row.ontology === void 0 || row.pack === void 0 || row.pack === "assistant");
   return {
     name,
-    ...row.about === void 0 ? {} : { about: plain(row.about, 2e3) },
+    ...row.about === void 0 ? {} : { about: plain2(row.about, 2e3) },
     ...row.pack === void 0 ? {} : { pack: oneOf(row.pack, PACKS) },
     ...row.ontology === void 0 ? {} : { ontology: chatMemoryOntology(row.ontology) }
   };
@@ -1257,7 +1257,7 @@ function redact(text2) {
     value = value.replace(onePass ?? pattern2, (match, ...groups) => {
       if (onePass && groups[0] === void 0) return match;
       counts[kind] = (counts[kind] ?? 0) + 1;
-      return expanded.replace(/\\(\d)/g, (_, number) => String(groups[Number(number) - 1] ?? ""));
+      return expanded.replace(/\\(\d)/g, (_, number2) => String(groups[Number(number2) - 1] ?? ""));
     });
   }
   return { text: value, counts };
@@ -1462,18 +1462,18 @@ function uniquePastReply(db, words, currentSession) {
   if (typeof row?.body !== "string" || typeof row.id !== "string" || !row.body.trim() || digest2(row.body) !== row.sha256) return;
   return { id: row.id, text: row.body };
 }
-function renderOriginal(label, id, number, start, end, excerpt, complete) {
-  const reference2 = `Source ⟨${number}⟩ ${id} bytes [${start},${end})`;
+function renderOriginal(label, id, number2, start, end, excerpt, complete) {
+  const reference3 = `Source ⟨${number2}⟩ ${id} bytes [${start},${end})`;
   if (/\b(?:MEDIA|ATTACHMENT|ATTACH|FILE|IMAGE):|\[\[(?:reply_|audio_|video_|tts)|<\||[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/iu.test(excerpt))
     return `${label} · Open the saved Original in Brain memory.
-${reference2}`;
+${reference3}`;
   const fence = "`".repeat(Math.max(3, ...Array.from(excerpt.matchAll(/`+/g), (m) => m[0].length + 1)));
   return `${label} · ${complete ? "Complete original" : "Excerpt from the original"}
 
 ${fence}text
 ${excerpt}
 ${fence}
-${reference2}`;
+${reference3}`;
 }
 
 // src/recall-request.ts
@@ -2294,6 +2294,259 @@ function labelLine(line) {
   return s.length > 0 && s.length <= 120 && (/[:：]$/.test(s) || /^#{1,6}\s+\S/u.test(s));
 }
 
+// src/letters.ts
+var HAN = "\\u3005\\u3007\\u3400-\\u4dbf\\u4e00-\\u9fff\\uf900-\\ufaff\\u{20000}-\\u{3ffff}";
+var UNSPACED = `[${HAN}\\u3041-\\u309f\\u30a1-\\u30fa\\u30fc-\\u30ff\\u31f0-\\u31ff\\uff66-\\uff9f\\u0e01-\\u0e3a\\u0e40-\\u0e4e]`;
+var unspaced = new RegExp(UNSPACED + "+", "gu");
+var anyUnspaced = new RegExp(UNSPACED, "u");
+var han = new RegExp(`[${HAN}]`, "gu");
+var oneHan = new RegExp(`^[${HAN}]$`, "u");
+var hanFirst = new RegExp(`^[${HAN}]`, "u");
+var hanOrDigitLast = new RegExp(`[${HAN}\\p{Nd}]$`, "u");
+var thaiLetter = /[\u0e01-\u0e4e]/u;
+var katakanaWord = /[\u30a1-\u30ff\u31f0-\u31ff\uff66-\uff9f]{2}/u;
+var ending = /[ぁ-ゟ]+$/u;
+var hiragana = /[ぁ-ゟ]/u;
+var katakanaOnly = /^[\u30a1-\u30ff\u31f0-\u31ff\uff66-\uff9f]+$/u;
+var TERM_LIMIT = 24;
+var JAPANESE = /* @__PURE__ */ new Set([
+  ..."私僕俺君彼誰何今前後時日月年週朝昼夜先次上下中外横間内他人方者物事所件気",
+  "今日",
+  "明日",
+  "昨日",
+  ..."お前 貴方 貴女 出来 ワタシ ワタクシ アタシ ボク オレ ウチ アナタ オマエ キミ".split(" ")
+]);
+var CHINESE = /* @__PURE__ */ new Set([
+  ..."我你他她它们們的了吗嗎呢吧啊是在有不没沒也都就很还還要会會想能这這那哪谁誰几幾个個些",
+  ..."什么 什麼 什么时候 什麼時候 怎么 怎麼 为什么 為什麼 多少 哪里 哪裡 哪儿 今天 明天 昨天 现在 現在 喜欢 喜歡 知道".split(" "),
+  ..."可以 应该 應該 告诉 告訴 记得 記得 提醒 请问 請問 时候 時候 一个 一個 如何 怎样 怎樣 关于 關於 或者 以及 然后 然後 那么 那麼".split(" ")
+]);
+var chineseEdge = /^[我你他她它](?=.)|(?<=.)[的了们們在]$/gu;
+var THAI = "ผม ฉัน ดิฉัน หนู เรา เขา เธอ คุณ เค้า กู มึง แก พวกเรา พวกเขา ตัวเอง ของ วันนี้ พรุ่งนี้ เมื่อวาน ตอนนี้ คือ เป็น อยู่ ที่ มี กับ และ นั้น นั่น นี่ จำ ต้อง จะ ช่วยบอก กรุณา";
+var THAI_LAST = "อะไร ใคร ไหน ที่ไหน ตรงไหน เมื่อไหร่ เมื่อไร เท่าไหร่ เท่าไร กี่โมง ทำไม อย่างไร ยังไง ไหม หรือเปล่า หรือยัง หรือไม่ ใช่ไหม ได้ไหม หน่อย แล้ว ครับ ค่ะ คะ";
+var inflected = /^(?![はがをにでのともへ])[ぁ-ゟ]/u;
+function cutter(locale, sample, word2) {
+  try {
+    const made = new Intl.Segmenter(locale, { granularity: "word" });
+    return [...made.segment(sample)].some((part) => part.segment === word2) ? made : void 0;
+  } catch {
+    return void 0;
+  }
+}
+var cutters = { ja: cutter("ja", "病院に行きます", "病院"), zh: cutter("zh", "我的手表", "手表"), th: cutter("th", "รถของฉัน", "ของ") };
+var thaiParts = (word2) => [...cutters.th?.segment(word2) ?? []].map((part) => part.segment);
+var thaiLast = THAI_LAST.split(" ").map(thaiParts);
+var thaiStops = new Set((THAI + " " + THAI_LAST).split(" ").flatMap((word2) => [word2, ...thaiParts(word2)]));
+var VU = { ヴァ: "バ", ヴィ: "ビ", ヴ: "ブ", ヴェ: "ベ", ヴォ: "ボ", ヴュ: "ビュ" };
+var vu = /ヴ[ァィェォュ]?/gu;
+var longMark = /^([\u30a1-\u30ff]{3,})ー$/u;
+var plain = (text2) => text2.includes("ヴ") ? text2.replace(vu, (found) => VU[found]) : text2;
+var spelled = (word2) => word2.endsWith("ー") ? plain(word2).replace(longMark, "$1") : plain(word2);
+function wordsOf(run, lead, japanese) {
+  const made = cutters[thaiLetter.test(run) ? "th" : japanese ? "ja" : "zh"];
+  if (!made) return;
+  const parts = [];
+  for (const { segment, index } of made.segment(run)) {
+    const last = parts.at(-1);
+    if (segment === "อยู่" && last?.text === "ที่") last.text = "ที่อยู่";
+    else parts.push({ text: segment, start: index });
+  }
+  const named = (at) => !!parts[at] && thaiLetter.test(parts[at].text) && !thaiStops.has(parts[at].text);
+  const katakana = (at) => {
+    let from = at, to = at + 1;
+    while (from && katakanaOnly.test(parts[from - 1].text)) from--;
+    while (katakanaOnly.test(parts[to]?.text ?? "")) to++;
+    return parts.slice(from, to).map((part) => part.text).join("");
+  };
+  const endings = /* @__PURE__ */ new Set();
+  if (made === cutters.th) parts.forEach((_, i) => {
+    if (!named(i) || !thaiLast.some((end) => i > end.length && end.every((part, at) => parts[i - end.length + at].text === part))) return;
+    let to = i + 1;
+    while (named(to)) to++;
+    if ([...parts.slice(i, to).map((part) => part.text).join("")].length <= 4) for (let at = i; at < to; at++) endings.add(at);
+  });
+  return parts.map(({ text: text2, start }, i) => {
+    if (thaiLetter.test(text2)) return { text: text2, start, key: text2, weight: named(i) && !endings.has(i) ? 2 : 0, thai: true };
+    const count3 = text2.match(han)?.length ?? 0, word2 = { text: text2, start, thai: false };
+    const key = spelled(japanese ? count3 ? text2.replace(ending, "") : text2 : text2.replace(chineseEdge, ""));
+    const longer = JAPANESE.has(katakanaOnly.test(text2) ? katakana(i) : key) && key.length > 1;
+    if (!japanese) {
+      const none = longer || CHINESE.has(text2) || CHINESE.has(key) || [...text2].every((letter) => CHINESE.has(letter));
+      return { ...word2, key, weight: none || !key ? 0 : [...key].length > 1 ? 2 : 1 };
+    }
+    if (longer || JAPANESE.has(text2) || !(count3 || katakanaWord.test(text2))) return { ...word2, key, weight: 0 };
+    if (count3 > 1 || katakanaWord.test(text2) || key === text2 && !oneHan.test(text2)) return { ...word2, key, weight: 2 };
+    const before = i ? parts[i - 1].text : lead, after = parts[i + 1]?.text ?? "";
+    const noun = key === text2 && !hanOrDigitLast.test(before) && !hanFirst.test(after) && !inflected.test(after);
+    return { ...word2, key, weight: noun ? 2 : 1 };
+  });
+}
+var hasLetters = (text2) => anyUnspaced.test(text2);
+function askedWords(question, alone) {
+  question = question.normalize("NFC");
+  const runs = [...question.matchAll(unspaced)], full = [], short = [], open = /* @__PURE__ */ new Set();
+  const japanese = hiragana.test(question);
+  for (const run of runs) {
+    const words = wordsOf(run[0], question[run.index - 1] ?? "", japanese);
+    if (!words && !(JAPANESE.has(run[0]) || thaiStops.has(run[0]) || [...run[0]].every((letter) => CHINESE.has(letter) || hiragana.test(letter))))
+      full.push(run[0]);
+    words?.forEach((word2, i) => {
+      const after = words[i + 1], before = words[i - 1];
+      if (word2.weight === 1 && after?.weight === 1 && oneHan.test(word2.text) && oneHan.test(after.text)) full.push(word2.text + after.text);
+      if (!word2.thai) {
+        if (word2.weight) (word2.weight > 1 ? full : short).push(word2.key);
+      } else if (word2.weight && after?.thai && after.weight) {
+        full.push(word2.key + after.key, word2.key);
+        open.add(word2.key);
+      } else if (word2.weight && !(before?.thai && before.weight)) full.push(word2.key);
+    });
+  }
+  const pieces = [...new Set(full.length ? full : short)];
+  const whole = alone && runs.length === 1 && pieces.every((piece) => piece === runs[0][0]);
+  return { pieces: whole ? [runs[0][0]] : pieces, whole, open };
+}
+function heldWords(asked, text2) {
+  const holds = (letters, piece) => letters.includes(piece) || letters.includes("ヴ") && plain(letters).includes(piece);
+  const near = new Set(asked.pieces.filter((piece) => holds(text2, piece))), found = [];
+  if (!near.size) return found;
+  const japanese = hiragana.test(text2);
+  const anywhere = (from, to) => {
+    for (const piece of near) for (let at = text2.indexOf(piece, from); at >= 0 && at + piece.length <= to; at = text2.indexOf(piece, at + 1))
+      found.push({ piece, start: at, end: at + piece.length });
+  };
+  if (asked.whole) anywhere(0, text2.length);
+  else for (const run of text2.matchAll(unspaced)) {
+    if (![...near].some((piece) => holds(run[0], piece))) continue;
+    const words = wordsOf(run[0], text2[run.index - 1] ?? "", japanese);
+    if (!words) anywhere(run.index, run.index + run[0].length);
+    words?.forEach((word2, i) => {
+      const after = words[i + 1], start = run.index + word2.start, end = start + word2.text.length;
+      if (after && word2.key && after.key && word2.text.endsWith(word2.key) && after.text.startsWith(after.key) && near.has(word2.key + after.key))
+        found.push({ piece: word2.key + after.key, start: end - word2.key.length, end: end + after.key.length });
+      if (near.has(word2.key) && !(asked.open.has(word2.key) && after?.thai && after.weight)) found.push({ piece: word2.key, start, end });
+    });
+  }
+  return found;
+}
+function rarest(items, held, limit) {
+  if (items.length <= limit) return items;
+  const last = Number.MAX_SAFE_INTEGER;
+  const kept = new Set([...items].sort((a, b) => (held(a) || last) - (held(b) || last)).slice(0, limit));
+  return items.filter((item) => kept.has(item));
+}
+function windows(letters, size) {
+  const chars = [...letters];
+  return Array.from({ length: Math.max(1, chars.length - size + 1) }, (_, i) => chars.slice(i, i + size).join(""));
+}
+function otherWords(words) {
+  return [...new Set(words.join(" ").replace(unspaced, " ").split(/\s+/u).filter(Boolean))];
+}
+var CLOCK = "(?:0?[1-9]|1[0-2])(?::[0-5]\\p{Nd})?[ \\t]*[ap]m|(?:[01]?\\p{Nd}|2[0-3]):[0-5]\\p{Nd}";
+var clock2 = new RegExp(`(?:${CLOCK})(?![\\p{L}\\p{N}_])`, "iuy");
+var topicToken = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${CLOCK})(?![\\p{L}\\p{N}_])|[\\p{L}\\p{N}]+`, "giu");
+function topicWords(text2) {
+  return text2.normalize("NFC").toLowerCase().match(topicToken) ?? [];
+}
+function wordsBeside(text2) {
+  return [...text2.replace(unspaced, (run) => " ".repeat(run.length)).matchAll(topicToken)].map((match) => ({ word: match[0].toLowerCase(), start: match.index, end: match.index + match[0].length }));
+}
+var boundaries = /[\u0085\u00a0\u1680\u2000-\u200b\u2010-\u201f\u2022\u2026\u2028\u2029\u202f\u205f\u3000-\u3002\uff01\uff08\uff09\uff0c\uff1a\uff1b\uff1f]/gu;
+var reference2 = /[A-Za-z0-9_\x80-\u{10ffff}]+(?:[-.:/][A-Za-z0-9_\x80-\u{10ffff}]+)*/gu;
+var digits = new RegExp("\\p{Nd}+", "gu");
+var hasDigit = (text2) => new RegExp("\\p{Nd}", "u").test(text2);
+var plainNumber = (text2) => new RegExp("^\\p{Nd}+$", "u").test(text2);
+function references2(text2) {
+  const body = text2.normalize("NFC").replace(boundaries, " ");
+  return { body, found: [...body.matchAll(reference2)] };
+}
+function identifierKeys(text2) {
+  const { body, found } = references2(text2);
+  return [...new Set(found.flatMap((match) => {
+    if (!hasDigit(match[0])) return [];
+    clock2.lastIndex = match.index;
+    return clock2.test(body) && clock2.lastIndex >= match.index + match[0].length ? [] : [match[0].toLowerCase()];
+  }))];
+}
+function identifierLabels(text2, keys) {
+  const labels = /* @__PURE__ */ new Set(), { body, found } = references2(text2);
+  found.forEach((match, i) => {
+    const previous = found[i - 1];
+    if (previous && keys.includes(match[0].toLowerCase()) && new RegExp("^\\p{L}+$", "u").test(previous[0]) && /^[ #:(\t]*$/u.test(body.slice(previous.index + previous[0].length, match.index)))
+      labels.add(previous[0].toLowerCase());
+  });
+  return labels;
+}
+function acronyms(text2) {
+  return new Set((text2.match(topicToken) ?? []).filter((word2) => word2.length >= 2 && new RegExp("^\\p{L}+$", "u").test(word2) && word2 === word2.toUpperCase() && word2 !== word2.toLowerCase()));
+}
+function sameFamily(key, other) {
+  return new RegExp("\\p{L}", "u").test(key) && new RegExp("\\p{L}", "u").test(other) && (key.replace(digits, "#") === other.replace(digits, "#") || (key.match(digits) ?? []).join(" ") === (other.match(digits) ?? []).join(" "));
+}
+var dateOrPrice = new RegExp(
+  "(?<!\\p{Nd})(?:(?:19|20|25)\\p{Nd}\\p{Nd}[-./]|\\p{Nd}\\p{Nd}?[-/])\\p{Nd}\\p{Nd}?(?:[-./]\\p{Nd}\\p{Nd}?)?(?![-./]?\\p{Nd})|(?<!\\p{Nd})(?:\\p{Nd}\\p{Nd}?|\\p{Nd}{4}(?= ?年)) ?(?:[年月日号號点點時时分秒]|โมง|ทุ่ม)|(?:วันที่|ปี) ?\\p{Nd}+|(?<!\\p{Nd})(?<!\\p{Nd}[,.])\\p{Nd}+(?:[,.]\\p{Nd}+)* ?(?:[元円圓块塊]|บาท)",
+  "gu"
+);
+var number = new RegExp("(?<!\\p{Nd})(?<!\\p{Nd}[-.:,/])\\p{Nd}+(?:-\\p{Nd}+)*(?!\\p{Nd}|[-.:,/]\\p{Nd})", "gu");
+var LETTERS = "(?:[\\p{L}\\p{Nl}\\p{No}\\u0e31\\u0e34-\\u0e3a\\u0e47-\\u0e4e])*";
+var lettersBefore = new RegExp(LETTERS + "(?=\\n?$)", "u");
+var lettersAfter = new RegExp(`^ ?(${LETTERS})`, "u");
+var afterNumber = new RegExp(`(?<=\\p{Nd})${UNSPACED}+`, "gu");
+function undated(text2) {
+  return text2.normalize("NFKC").replace(dateOrPrice, "\n");
+}
+function nextWord(letters) {
+  return /[a-z]+$|[ก-๎]{1,4}$|.{1,2}$/u.exec(letters)[0];
+}
+function spaced(text2) {
+  return text2.replace(afterNumber, "\n").replace(unspaced, (run) => " " + nextWord([...run].slice(-4).join("")).replace(/[^\p{L}\p{N}_]/gu, "") + " ");
+}
+function recordKeys(text2) {
+  const keys = identifierKeys(text2), long = keys.filter((key) => key.length > 2);
+  return (long.length ? long : keys).slice(0, TERM_LIMIT);
+}
+function records(text2) {
+  text2 = text2.toLowerCase();
+  return [...text2.matchAll(number)].map((match) => {
+    const end = match.index + match[0].length;
+    const before = text2.slice(Math.max(0, match.index - 16), match.index).replace(/ ?[#:(] ?/gu, "").replace(/[ .-]+$/u, "");
+    return { number: match[0], before: lettersBefore.exec(before)[0], after: lettersAfter.exec(text2.slice(end, end + 16))[1] };
+  });
+}
+function holdsRecord(question, text2) {
+  const found = identifierKeys(spaced(undated(text2)));
+  return recordKeys(spaced(undated(question))).some((key) => found.includes(key));
+}
+function namesRival(question, text2, held) {
+  question = undated(question);
+  const asking = spaced(question), codes = acronyms(asking), keys = recordKeys(asking);
+  if (!codes.size && !(keys.length && hasDigit(text2))) return false;
+  text2 = undated(text2);
+  const said = spaced(text2), present = [...acronyms(said)];
+  if ([...codes].some((code) => !present.includes(code) && present.some((word2) => word2.startsWith(code)))) return true;
+  const found = keys.length ? identifierKeys(said).filter((key) => key.length > 2 || keys[0].length < 3) : [];
+  if (!found.length || keys.some((key) => found.includes(key))) return false;
+  const labels = identifierLabels(said, found);
+  if ([...identifierLabels(asking, keys)].some((label) => labels.has(label)) || keys.some((key) => !plainNumber(key) && found.some((other) => !plainNumber(other) && sameFamily(key, other)))) return true;
+  const others = held ? [] : records(text2);
+  for (const asked of records(question).slice(0, TERM_LIMIT)) {
+    const after = [...asked.after];
+    const name = asked.before || after.slice(0, 4).join(""), rest = asked.before ? asked.after : after.slice(4).join("");
+    if (!name) continue;
+    const size = [...nextWord(name)].length, words = windows(name, size);
+    for (const other of others) {
+      const few = Math.min(other.number.length, asked.number.length), many = Math.max(other.number.length, asked.number.length);
+      if (few < 3 || many - few > Number(few > 3) || other.number.endsWith("00") || asked.number.endsWith("00")) continue;
+      let gaps = words.filter((word2) => other.before.includes(word2)).map((word2) => other.before.slice(other.before.lastIndexOf(word2) + word2.length));
+      const near = [...other.after].slice(0, size + 2).join("");
+      if (!gaps.length) gaps = words.filter((word2) => near.includes(word2)).map((word2) => near.slice(0, near.indexOf(word2)));
+      if (!gaps.length) continue;
+      const gap = gaps.reduce((a, b) => b.length < a.length ? b : a);
+      if (!windows(gap, size).some((part) => [...part].length === size && rest.includes(part))) return true;
+    }
+  }
+  return false;
+}
+
 // src/retrieval.ts
 var ignored = new Set(
   "a about again all am an and any are as at be been by can could did do does for from had has have how i in is it me my of on or our please recall remind remember said say should tell that the their then this those to us was we were what when where which who why will with would you your".split(" ")
@@ -2303,11 +2556,13 @@ var promiseWords = new Set(
     " "
   )
 );
+var searchable = (word2) => (word2.length > 1 || /^\d$/.test(word2)) && !ignored.has(word2);
 function queryTerms(text2, promise) {
+  const words = hasLetters(text2) ? topicWords(text2) : text2.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]{0,63}/gu);
   return [
     ...new Set(
-      (text2.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]{0,63}/gu) ?? []).filter(
-        (w) => (w.length > 1 || /^\d$/.test(w)) && !ignored.has(w) && (!promise || !promiseWords.has(w))
+      (words ?? []).filter(
+        (w) => searchable(w) && (!promise || !promiseWords.has(w))
       )
     )
   ];
@@ -2441,11 +2696,9 @@ function hitsPromise(row, spans) {
   }
   return false;
 }
-function rankedSources(db, session, replies, role, promise, words, question, origin2) {
-  if (!words.length) return [];
-  db.exec(`CREATE VIRTUAL TABLE temp.brain_words USING fts5(word,tokenize='porter unicode61');
-    CREATE VIRTUAL TABLE temp.brain_stems USING fts5vocab(temp,brain_words,'instance');
-    CREATE VIRTUAL TABLE temp.brain_df USING fts5vocab(main,search,'row');`);
+var sourceColumns = `s.id,s.body,s.sha256,COALESCE(m.role,'user') AS role,
+      a.id AS archived,m.promise_start AS lo,m.promise_end AS hi`;
+function wordCandidates(db, words, admitted) {
   const cues = queryCues(db, words);
   const total = Number(db.prepare("SELECT count(*) AS n FROM sources").get().n);
   const stats = db.prepare(
@@ -2456,28 +2709,126 @@ function rankedSources(db, session, replies, role, promise, words, question, ori
     rarity.set(String(row.term), Math.min(3, Math.log((1 + total) / (1 + Number(row.doc)))));
   }
   const selected = cues.filter((cue) => cue.terms.every((t) => rarity.has(t))).map((cue) => ({ ...cue, weight: Math.max(...cue.terms.map((t) => rarity.get(t))) })).sort((a, b) => b.weight - a.weight).slice(0, 24);
-  if (!selected.length) return [];
+  if (!selected.length) return;
   const match = selected.map((c) => '"' + c.word + '"').join(" OR ");
-  const allowArchive = !!replies && !promise && origin2 !== "native" && !pastReplyTopic(question);
   const rows = db.prepare(
-    `SELECT s.id,s.body,s.sha256,COALESCE(m.role,'user') AS role,
-      a.id AS archived,m.promise_start AS lo,m.promise_end AS hi
+    `SELECT ${sourceColumns}
     FROM search JOIN sources s ON s.rowid=search.rowid LEFT JOIN source_speakers m ON m.id=s.id
     LEFT JOIN imported_sources a ON a.id=s.id
-    WHERE (a.id IS NULL OR (? AND a.grant_generation=(SELECT generation FROM consent WHERE singleton=1)))
+    WHERE search MATCH ? AND ${admitted.where}
+    ORDER BY rank,s.rowid DESC LIMIT 48`
+  ).all(match, ...admitted.values);
+  return { cues, rows, hits: hitReader(db, selected) };
+}
+var sameText = (text2) => text2.toLowerCase().trim().split(/\s+/u).join(" ");
+function letterCandidates(db, question, words, admitted) {
+  const matching = db.prepare("SELECT rowid FROM search WHERE search MATCH ?");
+  const cut = otherWords(words).filter(searchable);
+  const indexed = new Map(cut.map((word2) => [word2, new Set(matching.all('"' + word2 + '"').map((row) => row.rowid))]));
+  const others = rarest(cut, (word2) => indexed.get(word2).size, TERM_LIMIT), wanted = askedWords(question, !others.length);
+  const asking = wanted.pieces;
+  let matches = [];
+  const count3 = /* @__PURE__ */ new Map(), skip = sameText(question);
+  let visible = 0, letters = 0, held = false;
+  const from = "FROM sources s LEFT JOIN source_speakers m ON m.id=s.id LEFT JOIN imported_sources a ON a.id=s.id";
+  for (const row of db.prepare(`SELECT s.rowid,s.body,length(s.body) AS size ${from}
+    WHERE ${admitted.where} ORDER BY s.rowid DESC`).iterate(...admitted.values)) {
+    const body = String(row.body), size = Number(row.size), rowid = Number(row.rowid);
+    const found = [...new Set(heldWords(wanted, body).map(({ piece }) => piece))];
+    const asked = found.length + wanted.open.size >= asking.length && sameText(body) === skip;
+    if (!asked) {
+      visible++;
+      letters += size;
+    }
+    if (others.length) {
+      const folded = body.toLowerCase(), near = others.filter((word2) => folded.includes(word2));
+      const beside = new Set(near.length ? wordsBeside(body).map(({ word: word2 }) => word2) : []);
+      found.push(...others.filter((word2) => indexed.get(word2).has(rowid) || beside.has(word2)));
+      held ||= !asked && near.some((word2) => new RegExp("^\\p{Nd}+$", "u").test(word2)) && holdsRecord(question, body);
+    }
+    if (!found.length && !asked) continue;
+    if (!asked) for (const piece of found) count3.set(piece, (count3.get(piece) ?? 0) + 1);
+    matches.push({ rowid, size, found, asked });
+  }
+  const pieces = rarest(asking, (piece) => count3.get(piece), TERM_LIMIT);
+  if (pieces.length < asking.length) {
+    const kept = /* @__PURE__ */ new Set([...pieces, ...others]);
+    matches = matches.map((match) => ({ ...match, found: match.found.filter((piece) => kept.has(piece)) })).filter(({ found, asked }) => asked || found.length);
+  }
+  const rarity = (piece) => {
+    const n = count3.get(piece) ?? 0;
+    return Math.log1p((visible - n + 0.5) / (n + 0.5));
+  };
+  const fewest = (found) => Math.min(...found.map((piece) => count3.get(piece)));
+  const bar = (Math.max(visible, 16) + 1) * (matches.reduce((n, { found, asked }) => asked ? n : Math.min(n, fewest(found)), Infinity) + 0.5);
+  const ranked = matches.filter(({ found, asked }) => asked || found.some((piece) => others.includes(piece)) || (fewest(found) + 0.5) ** 2 <= bar).map(({ rowid, size, found, asked }) => ({
+    rowid,
+    asked,
+    score: found.reduce((sum, piece) => sum + rarity(piece), 0) / (1.3 + 0.9 * (letters ? size * visible / letters : 1))
+  })).sort((a, b) => b.score - a.score);
+  const newest = /* @__PURE__ */ new Map(), copies = [];
+  const score = /* @__PURE__ */ new Map(), read = db.prepare(`SELECT ${sourceColumns} ${from} WHERE s.rowid=?`);
+  for (const match of ranked) {
+    const row = read.get(match.rowid);
+    if (match.asked) {
+      if (copies.length < 48) copies.push(row);
+      score.set(row.id, match.score);
+      continue;
+    }
+    if (namesRival(question, row.body, held)) continue;
+    const key = row.role + " " + sameText(row.body), previous = newest.get(key);
+    if (!previous && newest.size === 48) break;
+    if (!previous || match.rowid > previous.rowid) newest.set(key, { rowid: match.rowid, row, score: match.score });
+  }
+  for (const { row, score: value } of newest.values()) score.set(row.id, value);
+  const cues = [.../* @__PURE__ */ new Set([...pieces, ...others])].map((word2, order) => ({ word: word2, order, weight: rarity(word2), terms: [] }));
+  const byWord = new Map(cues.map((cue) => [cue.word, cue]));
+  const stems = others.length ? queryCues(db, others) : [];
+  const stemHits = stems.length ? hitReader(db, stems.map((cue) => ({ ...cue, weight: 0 }))) : () => [];
+  return {
+    cues,
+    score,
+    rows: [...newest.values()].map((entry) => entry.row).concat(copies),
+    asked: new Set(copies.map((row) => row.id)),
+    hits(row) {
+      if (digest2(row.body) !== row.sha256) return [];
+      const spans = stemHits(row).map((hit) => ({ ...hit, cue: byWord.get(hit.cue.word) }));
+      if (others.length) {
+        for (const { word: word2, start, end } of wordsBeside(row.body))
+          if (others.includes(word2)) spans.push({ cue: byWord.get(word2), start, end });
+      }
+      for (const { piece, start, end } of heldWords(wanted, row.body)) {
+        const cue = byWord.get(piece);
+        if (cue) spans.push({ cue, start, end });
+      }
+      return spans.sort((a, b) => a.start - b.start);
+    }
+  };
+}
+function rankedSources(db, session, replies, role, promise, words, question, origin2) {
+  const letters = hasLetters(question);
+  if (!words.length && !letters) return [];
+  db.exec(`CREATE VIRTUAL TABLE temp.brain_words USING fts5(word,tokenize='porter unicode61');
+    CREATE VIRTUAL TABLE temp.brain_stems USING fts5vocab(temp,brain_words,'instance');
+    CREATE VIRTUAL TABLE temp.brain_df USING fts5vocab(main,search,'row');`);
+  const allowArchive = !!replies && !promise && origin2 !== "native" && !pastReplyTopic(question);
+  const admitted = {
+    where: `(a.id IS NULL OR (? AND a.grant_generation=(SELECT generation FROM consent WHERE singleton=1)))
       AND (?=0 OR a.id IS NOT NULL)
       AND (?=0 OR m.role='assistant')
-      AND search MATCH ? AND s.session!=? AND (? OR COALESCE(m.role,'user')='user')
-      AND (?!='user' OR COALESCE(m.role,'user')='user')
-    ORDER BY rank,s.rowid DESC LIMIT 48`
-  ).all(Number(allowArchive), Number(origin2 === "archive"), Number(origin2 === "archive" && role === "assistant"), match, session, replies, role ?? "");
-  const readHits = hitReader(db, selected);
+      AND s.session!=? AND (? OR COALESCE(m.role,'user')='user')
+      AND (?!='user' OR COALESCE(m.role,'user')='user')`,
+    values: [Number(allowArchive), Number(origin2 === "archive"), Number(origin2 === "archive" && role === "assistant"), session, replies, role ?? ""]
+  };
+  const candidates = letters ? letterCandidates(db, question, words, admitted) : wordCandidates(db, words, admitted);
+  if (!candidates) return [];
+  const { cues, rows, hits: readHits } = candidates;
   const passages = /* @__PURE__ */ new Map();
   const withinPromise = /* @__PURE__ */ new Set();
   for (const row of rows) {
     const spans = readHits(row);
     const passage = bestPassage(row.body, spans);
-    if (passage) passages.set(row.id, passage);
+    if (passage) passages.set(row.id, { ...passage, score: candidates.score?.get(row.id) ?? passage.score });
     if (promise && hitsPromise(row, spans)) withinPromise.add(row.id);
   }
   const found = /* @__PURE__ */ new Map();
@@ -2489,16 +2840,17 @@ function rankedSources(db, session, replies, role, promise, words, question, ori
   const linked2 = db.prepare(`SELECT s.id,s.body,s.sha256,m.role,m.promise_start AS lo,m.promise_end AS hi
     FROM source_speakers m JOIN sources s ON s.id=m.id JOIN sources parent ON parent.id=m.owner_turn
     WHERE m.role='assistant' AND m.native_entry IS NOT NULL AND parent.id=? AND s.session=parent.session AND s.session!=?`);
-  const asking = /\?\s*$/u.test(question) || /^(?:what|which|when|where|who|how|remind|recall)\b/iu.test(question.trim());
+  const mark = letters ? /[?？]\s*$/u : /\?\s*$/u;
+  const asking = mark.test(question) || /^(?:what|which|when|where|who|how|remind|recall)\b/iu.test(question.trim());
   for (const row of rows) {
     const p = passages.get(row.id);
     if (!p) continue;
     const topicInPromise = !promise || withinPromise.has(row.id);
-    const priorQuestion = /\?\s*$/u.test(row.body);
+    const priorQuestion = mark.test(row.body);
     const questionOnly = priorQuestion && /^(?:what|where|which|when|why|who|how|can|could|did|do|does|was|is|are|would)\b[^?!.]*\?$/iu.test(row.body.trim());
     const wantsQuestion = /\b(?:ask|asked|questions?)\b/iu.test(question);
-    if (topicInPromise && !(role === "user" && questionOnly && !wantsQuestion))
-      offer(row, { ...p, score: p.score - (priorQuestion && asking && role !== "user" ? 1.5 : 0) });
+    if (topicInPromise && !candidates.asked?.has(row.id) && !(role === "user" && questionOnly && !wantsQuestion))
+      offer(row, { ...p, score: p.score - (priorQuestion && asking && role !== "user" && !candidates.score ? 1.5 : 0) });
     if (row.archived || !replies || role === "user" || row.role !== "user" || !asking || !priorQuestion && role !== "assistant" || p.coverage < (role === "assistant" ? Math.min(2, cues.length) : 2) || p.coverage * 2 < cues.length)
       continue;
     const reply = linked2.get(row.id, session);
@@ -2848,7 +3200,7 @@ function database(state, create) {
   if (!stat.isFile() || stat.uid !== process.getuid?.() || stat.nlink !== 1 || stat.mode & 63) throw new Error("Invalid local Brain store");
   const db = new DatabaseSync2(file);
   try {
-    db.exec("PRAGMA busy_timeout=500; PRAGMA secure_delete=ON; PRAGMA temp_store=MEMORY");
+    db.exec("PRAGMA busy_timeout=6000; PRAGMA secure_delete=ON; PRAGMA temp_store=MEMORY");
     if (create) db.exec(`CREATE TABLE IF NOT EXISTS consent (singleton INTEGER PRIMARY KEY CHECK (singleton=1), device TEXT NOT NULL, generation TEXT NOT NULL, enabled INTEGER NOT NULL, since INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS sources (id TEXT UNIQUE NOT NULL, session TEXT NOT NULL, body TEXT NOT NULL, sha256 TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS citations (turn TEXT NOT NULL, number INTEGER NOT NULL, source TEXT NOT NULL, start INTEGER NOT NULL, end INTEGER NOT NULL, UNIQUE(turn,number));
@@ -2951,16 +3303,16 @@ function recentCitations(state, before) {
     db.close();
   }
 }
-function promiseQuote(source, number, remaining) {
+function promiseQuote(source, number2, remaining) {
   if (digest2(source.body) !== source.sha256) return;
   const bytes2 = Buffer.from(source.body);
   function render(start, end, whole) {
     const label = whole ? "Complete original" : "Excerpt; open the source for the complete original";
     const passage = bytes2.subarray(start, end).toString();
     const text2 = `${speakerLabel(source.role)} ${label}
-- ${JSON.stringify(passage)} ⟨${number}⟩
-Source ⟨${number}⟩ ${source.id} bytes [${start},${end})`;
-    return { source: source.id, number, start, end, text: text2 };
+- ${JSON.stringify(passage)} ⟨${number2}⟩
+Source ⟨${number2}⟩ ${source.id} bytes [${start},${end})`;
+    return { source: source.id, number: number2, start, end, text: text2 };
   }
   if (bytes2.length <= remaining) {
     const complete = render(0, bytes2.length, true);
@@ -2982,23 +3334,23 @@ function withRelations(db, turn, heading, quotes) {
   }
   return context;
 }
-function quoteText(role, id, number, bytes2, start, end, promise, archived = false) {
+function quoteText(role, id, number2, bytes2, start, end, promise, archived = false) {
   const complete = start === 0 && end === bytes2.length;
   const label = complete ? promise ? " Complete original" : "" : " Excerpt; open the source for the complete original";
-  return speakerLabel(role, archived) + label + "\n- " + JSON.stringify(bytes2.subarray(start, end).toString()) + " ⟨" + number + "⟩\nSource ⟨" + number + "⟩ " + id + " bytes [" + start + "," + end + ")";
+  return speakerLabel(role, archived) + label + "\n- " + JSON.stringify(bytes2.subarray(start, end).toString()) + " ⟨" + number2 + "⟩\nSource ⟨" + number2 + "⟩ " + id + " bytes [" + start + "," + end + ")";
 }
-function ordinaryQuote(source, number, start, end, remaining) {
+function ordinaryQuote(source, number2, start, end, remaining) {
   const bytes2 = Buffer.from(source.body);
-  let text2 = quoteText(source.role, source.id, number, bytes2, start, end, false, !!source.archived);
+  let text2 = quoteText(source.role, source.id, number2, bytes2, start, end, false, !!source.archived);
   let cost = Buffer.byteLength(text2);
-  if (cost > remaining && number !== 1) return;
+  if (cost > remaining && number2 !== 1) return;
   while (cost > remaining) {
     end = prefixEnd(bytes2, Math.max(start, end - Math.max(1, Math.ceil((cost - remaining) / 6))));
     if (end <= start) return;
-    text2 = quoteText(source.role, source.id, number, bytes2, start, end, false, !!source.archived);
+    text2 = quoteText(source.role, source.id, number2, bytes2, start, end, false, !!source.archived);
     cost = Buffer.byteLength(text2);
   }
-  return { source: source.id, number, start, end, text: text2 };
+  return { source: source.id, number: number2, start, end, text: text2 };
 }
 function speakerLabel(role, archived = false) {
   if (archived) return role === "assistant" ? "Alfred (imported chat) said:" : "User (imported Alfred chat) said:";
@@ -3137,19 +3489,19 @@ function localTurn(state, arrived, device, session, key, body) {
     let bytes2 = 0;
     for (const { source, passage } of choices) {
       if (quotes.length === 3) break;
-      const number = quotes.length + 1;
+      const number2 = quotes.length + 1;
       const { start, end } = passage;
       const remaining = 2048 - Buffer.byteLength(heading) - bytes2 - 1;
       const copy = promise && source.role === "assistant" ? pairedCopy(db, source.id) : void 0;
       const prefix = copy ? copyNotice(copy) + "\n" : "";
-      const item = promise ? promiseQuote({ ...source, lo: source.lo, hi: source.hi }, number, remaining - Buffer.byteLength(prefix)) : ordinaryQuote(source, number, start, end, remaining);
+      const item = promise ? promiseQuote({ ...source, lo: source.lo, hi: source.hi }, number2, remaining - Buffer.byteLength(prefix)) : ordinaryQuote(source, number2, start, end, remaining);
       if (!item) continue;
       if (prefix) item.text = copy?.kind === "withheld" ? prefix.trimEnd() : prefix + item.text;
       if (bytes2 + Buffer.byteLength(item.text) + 1 > 2048 - Buffer.byteLength(heading)) continue;
       quotes.push(item.text);
       bytes2 += Buffer.byteLength(item.text) + 1;
       db.prepare("INSERT INTO citations VALUES(?,?,?,?,?)").run(key, item.number, item.source, item.start, item.end);
-      if (copy && number === 1) break;
+      if (copy && number2 === 1) break;
     }
     insertSource(db, key, session, body, "user", key, null);
     db.exec("COMMIT");
