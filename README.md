@@ -36,7 +36,25 @@ Both choices give you the same features.
 
 The [release](https://github.com/dakshbhatia/openclaw-brain-memory/releases/tag/v0.8.14) also includes a downloadable plugin archive and checksum.
 
-The Gateway activates the installed plugin when it starts. To check the loaded version and hooks, run `openclaw plugins inspect brain-memory --runtime --json`.
+## Update Brain Memory
+
+[Version 0.8.14](https://github.com/dakshbhatia/openclaw-brain-memory/releases/tag/v0.8.14) can find saved messages in Chinese, Japanese and Thai by matching words, even without spaces.
+
+Stop the Gateway before updating. Run the command for the source you installed from.
+
+**ClawHub**
+
+```sh
+openclaw plugins update brain-memory
+```
+
+**Git pinned to 0.8.14**
+
+```sh
+openclaw plugins install git:github.com/dakshbhatia/openclaw-brain-memory@v0.8.14 --force
+```
+
+Start the Gateway again. To check the loaded version and hooks, run `openclaw plugins inspect brain-memory --runtime --json`.
 
 ## Use local memory
 
