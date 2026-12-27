@@ -38,11 +38,18 @@ In OpenClaw 2026.12.21 the page is under **Pages**, the three dots.
   message, it also skips the reply.
 - Your OpenClaw model, and any fallback model you configure, may receive relevant quoted passages. OpenClaw can
   reuse the assembled prompt if it switches providers during a turn.
-- A changed fact keeps both versions. Two or more recalled lines end with their order, oldest to newest. In 822
-  invented English histories with up to 14 later messages, Brain recalled the correction in 800.
-- A question that guesses a value, such as “My code is 4821, right?”, is often recalled as your words, with its
-  question mark. A change told in the same sentence as a question can be missed. Say the change in a sentence of
-  its own.
+- A changed fact keeps both versions. Two or more recalled lines end with their order, oldest to newest.
+- A guess can still appear last, and a change inside a question can still be missed, especially if you reuse an earlier value.
+- To forget the message cited as ⟨2⟩ in your latest terminal answer, type `/brain forget 2`. Read the saved
+  words and the number of other exact copies, then type `/brain forget 2 confirm` in the same chat within five
+  minutes. Only the cited record is erased. Other copies, replies and other parts of a split message can still
+  come back. Brain never retries an erase whose outcome is unknown.
+- Workspaces connected through Add Brain cannot erase single messages yet because that requires a developer key with erase permission and access to Originals.
+- To count hosted copies, the plugin reads your current messages in the project through `/v1/export` at both steps.
+  The plugin keeps the export out of storage and model requests. Each page has 3.5 seconds and the whole count
+  has 30 seconds. If time runs out, you can still review and erase the cited message without a count.
+- Hosted citation numbers expire after a Gateway restart or when you erase one line of an answer.
+  Ask the question again first. Then use a number from the new answer.
 - A saved promise records what was said. It does not confirm the task was completed.
 - To stop, type `/brain off`, or choose **Disable memory** in the dashboard. To delete what Brain saved, type
   `/brain erase`, or choose **Erase local memory**. OpenClaw manages its own chat history independently.
@@ -71,7 +78,7 @@ Open **Brain memory → Import an Alfred chat**. Select a JSON file containing y
 ]
 ```
 
-A citation opens the exact imported words and identifies you or Alfred as the speaker. Future personal chats can send relevant excerpts to your configured OpenClaw model and its fallback models. Disabling memory stops recall. If you enable it again, select the file again to restore its recall permission. Erasing memory removes the retained import. The dashboard accepts up to 2,000 messages or 2 MiB per file.
+A citation opens the exact imported words and identifies you or Alfred as the speaker. Future personal chats can send relevant excerpts to your configured OpenClaw model and its fallback models. Disabling memory stops recall. If you enable it again, select the file again to restore its recall permission. Messages erased with `/brain forget` stay erased when you select the same file. Erasing memory removes the retained import. The dashboard accepts up to 2,000 messages or 2 MiB per file.
 
 ## Connect your workspace
 
@@ -90,14 +97,14 @@ openclaw plugins update brain-memory
 ```
 
 To pin the release from GitHub instead, run this command. OpenClaw asks you to trust the source yourself.
-A profile uses one copy per plugin ID, `brain-memory`, so add `--force` to replace the copy you have.
+Add `--force` to use this copy instead of the one you have. Switching from ClawHub can leave both copies on disk.
 
 ```sh
-openclaw plugins install git:github.com/dakshbhatia/openclaw-brain-memory@v0.8.15
+openclaw plugins install git:github.com/dakshbhatia/openclaw-brain-memory@v0.8.16
 ```
 
 Both hold the same plugin and dashboard code. The ClawHub package adds its scoped name, this guide and the icon,
-so its checksum differs from the [GitHub download](https://github.com/dakshbhatia/openclaw-brain-memory/releases/tag/v0.8.15).
+so its checksum differs from the [GitHub download](https://github.com/dakshbhatia/openclaw-brain-memory/releases/tag/v0.8.16).
 To check the loaded version and hooks, run `openclaw plugins inspect brain-memory --runtime --json`.
 If it says `disabled`, run `openclaw plugins enable brain-memory`: OpenClaw 2026.12.3 keeps a plugin off when you
 remove it and install it again.
