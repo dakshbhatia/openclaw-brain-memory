@@ -1,3 +1,6 @@
+// src/approval.ts
+var approval = (chats) => "Save your new direct messages and the assistant’s visible final replies from " + chats + ". They stay on the Gateway computer. Each source identifies who said it. A promise records what was said; it does not confirm completion. Your OpenClaw model and any fallback model you configure may receive relevant quoted passages in future personal chats. Recognized secrets are redacted.";
+
 // src/control-ui.ts
 function button(label, run) {
   const el = document.createElement("button");
@@ -83,7 +86,7 @@ var control_ui_default = {
         async function review(action, status) {
           if (!active()) return;
           const copy = {
-            "approve-replies": [status.local ? "Include assistant replies?" : "Add local Brain memory", "Save your new direct messages and the assistant’s visible final replies from this profile’s paired personal TUI on this device. Each source identifies who said it. A promise records what was said; it does not confirm completion. Your OpenClaw model and any fallback model you configure may receive relevant quoted passages in future personal chats. Recognized secrets are redacted. You can disable recall and saving, or erase the saved copies in Brain memory.", "Approve"],
+            "approve-replies": [status.local ? status.replies ? "Use Brain in this browser?" : "Include assistant replies?" : "Add local Brain memory", approval("this profile’s terminal chats and from dashboard chats in this browser") + " Approve only in your own browser: every browser approved here reads and adds to the same memory. You can disable recall and saving, or erase the saved copies in Brain memory.", "Approve"],
             disable: ["Disable local memory?", "This stops saving and recall. Your saved sources stay on this device until you erase them.", "Disable"],
             erase: ["Erase local memory?", "This deletes the saved Brain sources and search index on this device and turns local memory off. OpenClaw keeps its own chat history.", "Erase"]
           }[action];
@@ -205,12 +208,14 @@ SHA-256 ${source.sha256}` : "Source unavailable.";
               title.textContent = "Brain memory";
               panel.append(title);
             }
-            if (status.connected || status.pending) {
+            if (status.unreadable) panel.append(description("Brain cannot open its saved memory on this computer. Chats continue without it."));
+            else if (status.connected || status.pending) {
               if (!header2) panel.append(description(status.connected ? "Connected to your Brain workspace." : "Confirming your workspace approval…"));
             } else if (status.local) {
-              if (header2) panel.append(button("Local memory is on", () => void review("disable", status)));
+              if (header2) panel.append(status.here ? button("Local memory is on", () => void review("disable", status)) : button("Use Brain in this browser", () => void review("approve-replies", status)));
               else {
                 panel.append(description(status.replies ? "Local memory saves your messages and the assistant’s final replies." : "Local memory saves your messages."));
+                if (!status.here) panel.append(description("It is on for terminal chats. Chats in this browser are not saved."), ...status.replies ? [button("Use Brain in this browser", () => void review("approve-replies", status))] : []);
                 if (status.replies) panel.append(button("Import an Alfred chat", chooseChat));
                 if (!status.replies) panel.append(button("Include assistant replies", () => void review("approve-replies", status)));
                 panel.append(button("Disable memory", () => void review("disable", status)));

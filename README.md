@@ -1,4 +1,4 @@
-# Brain Memory for OpenClaw
+# Brain: long-term agent memory for OpenClaw
 
 Brain is memory for AI agents and apps: every line it recalls opens the exact words it came from.
 
@@ -6,74 +6,59 @@ Brain is memory for AI agents and apps: every line it recalls opens the exact wo
 openclaw plugins install clawhub:@dakshbhatia/brain-memory
 ```
 
-Give your personal OpenClaw terminal chats memory across sessions. After you
-approve, the plugin saves eligible direct messages and final replies on your
-Gateway computer. A citation opens the original words and the recorded speaker.
-Use OpenClaw 2026.12.3 or later.
+This plugin gives your personal OpenClaw agent long-term memory. Once you approve, it saves your new
+messages and the agent’s final replies from your terminal and dashboard chats, on your Gateway computer.
+A later chat recalls them with citations that open the exact message and name who said it.
+No Brain account or key is needed. Use OpenClaw 2026.12.3 or later.
 
-**Adding memory to an app?** Install `brain-new` from PyPI or npm in the app.
-Python imports `brain`. The PyPI package named `brain` is unrelated.
-Follow the [app guide](https://brain.new/docs/agent.md) to save a message,
-restart, open the citation and check that another user sees nothing.
-Leave the developer’s personal profile unchanged.
+## Turn it on
 
-**Check it after setup.** In a personal TUI chat, say “I’ll bring a red kite
-to the picnic.” Enter `/new` and ask “What did I say I’d do?” Check that the
-Original shows your promise with you as the speaker.
+1. **Install.** Run the command above and answer **y** to its questions. Where OpenClaw lists what the plugin may
+   do, “Conversation access” lets Brain save your messages. “Prompt injection” is OpenClaw’s term for adding text to
+   your model’s prompt, which is how Brain hands over what it recalls.
+2. **Approve.** Read what Brain saves, then agree, in the terminal or in the dashboard.
+   - **Terminal.** Run `openclaw tui`, type `/brain` and read. Type `/brain approve` to agree.
+   - **Dashboard.** Run `openclaw dashboard`, choose **Add Brain** above the chat, read and choose **Approve**.
+     This covers the terminal chat and the dashboard chats in that browser.
+3. **Check it.** Say “I’ll bring a red kite to the picnic.” Start a new chat, with `/new` in the terminal or
+   **New session** in the dashboard, and ask “What did I say I’d do?” Brain quotes your promise and names you as
+   the speaker.
 
-## Install from Git
+If you approved in the terminal, choose **Use Brain in this browser** in the dashboard to include its chats.
+Every browser approved here reads and adds to the same memory, so approve only in your own.
 
-The ClawHub command above is the shortest route. To pin the Git release instead, run this in the personal OpenClaw profile that will use Brain. OpenClaw asks you to review the source and its conversation-read capability.
+To open a saved message, go to **Brain memory** in the dashboard and choose **View saved source**.
+In OpenClaw 2026.12.21 the page is under **Pages**, the three dots.
 
-```sh
-openclaw plugins install git:github.com/dakshbhatia/openclaw-brain-memory@v0.8.14
-```
+## What it keeps, and who reads it
 
-**Share OpenClaw usage counts** is checked in **Add Brain** for new personal
-setups. Uncheck it for a private setup, outside the US or on a shared machine.
-Both choices give you the same features.
-[What gets counted](#usage-counts)
+- Brain saves your direct messages and the agent’s final replies from the moment you approve. It leaves out group
+  chats, forwarded messages, attachments and unattended runs. Recognized secrets are redacted.
+- Brain skips a message over 96 KiB and writes one warning to the log without the message. If it skips your
+  message, it also skips the reply.
+- Your OpenClaw model, and any fallback model you configure, may receive relevant quoted passages. OpenClaw can
+  reuse the assembled prompt if it switches providers during a turn.
+- A changed fact keeps both versions. Two or more recalled lines end with their order, oldest to newest. In 822
+  invented English histories with up to 14 later messages, Brain recalled the correction in 800.
+- A question that guesses a value, such as “My code is 4821, right?”, is often recalled as your words, with its
+  question mark. A change told in the same sentence as a question can be missed. Say the change in a sentence of
+  its own.
+- A saved promise records what was said. It does not confirm the task was completed.
+- To stop, type `/brain off`, or choose **Disable memory** in the dashboard. To delete what Brain saved, type
+  `/brain erase`, or choose **Erase local memory**. OpenClaw manages its own chat history independently.
 
-The [release](https://github.com/dakshbhatia/openclaw-brain-memory/releases/tag/v0.8.14) also includes a downloadable plugin archive and checksum.
+## What else you can ask
 
-## Update Brain Memory
+- “What did you say you’d do?” quotes the agent’s latest promise from an earlier chat. Whether you ask about
+  your promise or the agent’s, your model answers if that speaker made a promise in this chat or Brain finds
+  none in earlier chats.
+- “What did you say about the lantern ferry pickup?” finds an earlier answer by the topic of your own question. When
+  one saved question matches and has a verified reply, Brain quotes the reply or a cited excerpt.
+- Paste a complete saved message in quotation marks and ask who wrote it. Add “Speaker only” for just the
+  recorded sender. A sender can quote someone else.
 
-[Version 0.8.14](https://github.com/dakshbhatia/openclaw-brain-memory/releases/tag/v0.8.14) can find saved messages in Chinese, Japanese and Thai by matching words, even without spaces.
-
-Stop the Gateway before updating. Run the command for the source you installed from.
-
-**ClawHub**
-
-```sh
-openclaw plugins update brain-memory
-```
-
-**Git pinned to 0.8.14**
-
-```sh
-openclaw plugins install git:github.com/dakshbhatia/openclaw-brain-memory@v0.8.14 --force
-```
-
-Start the Gateway again. To check the loaded version and hooks, run `openclaw plugins inspect brain-memory --runtime --json`.
-
-## Use local memory
-
-In the owner dashboard, click **Add Brain**, review the local storage and model access, and click **Approve**. Your OpenClaw model and any fallback model you configure may receive relevant quoted passages. OpenClaw can reuse the assembled prompt if it switches providers during a turn.
-
-1. In the paired personal TUI, say “I’ll bring a red kite to the picnic.”
-2. Enter `/new` and ask “What did I say I’d do?”
-3. Check the speaker and exact promise in the cited Original. To check an assistant
-   commitment instead, ask “What did you say you’d do?” after the assistant makes one.
-
-OpenClaw can deliver these quotes without calling a model. To revisit an earlier answer, ask “What did you say about the lantern ferry pickup?” using the topic from your own earlier question. When one saved question matches and has a verified reply, Brain quotes the reply or a cited excerpt. Open the Original to see the complete text.
-
-You can paste a complete saved message in quotation marks and ask about it. Brain supplies matching Originals and their recorded senders to OpenClaw’s normal answer model. A sender can quote someone else.
-
-Ask who wrote a complete saved message to see its recorded sender. Add “Speaker only” for just the label. Brain uses the current profile’s authorized sources and checks for conflicting senders.
-
-Profiles with an earlier user-only approval can review the expanded permission in the dashboard. Assistant capture begins after approval. A quoted commitment records what was said.
-
-Open **Brain memory** in the dashboard to view cited source text and its UTF-8 byte range. **Disable memory** stops capture and recall. **Erase local memory** deletes the plugin’s retained sources and switches memory off. OpenClaw manages its own chat history independently. Group chats, forwarded messages and unattended runs are excluded.
+OpenClaw can deliver these quotes without calling a model. Questions in Chinese, Japanese and Thai find saved
+messages by matching words, even without spaces.
 
 ## Recall an Alfred conversation
 
@@ -90,13 +75,44 @@ A citation opens the exact imported words and identifies you or Alfred as the sp
 
 ## Connect your workspace
 
-For hosted memory, your workspace operator provisions a private invitation for the installation, person and project. The host receives its scoped credential after you approve that connection. An existing hosted setup continues using its approved workspace.
+For hosted memory, your workspace operator provisions a private invitation for the installation, person and project. The host receives its scoped credential after you approve that connection. An existing hosted setup continues using its approved workspace. Hosted memory works in the terminal chat.
 
 The default pairing issuer is `https://brain.new`. For a separate workspace issuer, an administrator can set `BRAIN_PAIRING_ISSUER` in the Gateway environment before starting it. The issuer must use HTTPS, with loopback HTTP on `127.0.0.1` supported for local previews. Owner-only files hold the device binding and scoped credential.
 
 [Brain setup and privacy guide](https://brain.new/integrations/openclaw/) · [OpenClaw plugin installation](https://docs.openclaw.ai/cli/plugins/install)
 
+## Update, or pin a version
+
+Stop the Gateway, run the update, then start the Gateway again.
+
+```sh
+openclaw plugins update brain-memory
+```
+
+To pin the release from GitHub instead, run this command. OpenClaw asks you to trust the source yourself.
+A profile uses one copy per plugin ID, `brain-memory`, so add `--force` to replace the copy you have.
+
+```sh
+openclaw plugins install git:github.com/dakshbhatia/openclaw-brain-memory@v0.8.15
+```
+
+Both hold the same plugin and dashboard code. The ClawHub package adds its scoped name, this guide and the icon,
+so its checksum differs from the [GitHub download](https://github.com/dakshbhatia/openclaw-brain-memory/releases/tag/v0.8.15).
+To check the loaded version and hooks, run `openclaw plugins inspect brain-memory --runtime --json`.
+If it says `disabled`, run `openclaw plugins enable brain-memory`: OpenClaw 2026.12.3 keeps a plugin off when you
+remove it and install it again.
+
+**Adding memory to an app?** Install `brain-new` from PyPI or npm in the app.
+Python imports `brain`. The PyPI package named `brain` is unrelated.
+Follow the [app guide](https://brain.new/docs/agent.md) to save a message,
+restart, open the citation and check that another user sees nothing.
+Leave the developer’s personal profile unchanged.
+
 ## Usage counts
+
+**Share OpenClaw usage counts** is checked in **Add Brain** for new personal
+setups. Uncheck it for a private setup, outside the US or on a shared machine.
+Both choices give you the same features. Approving in the terminal never turns sharing on.
 
 New setups include the broad setup source, OS family and client. The first successful recall must follow an earlier save in that profile. Later recalls are counted once on another UTC date and on days 1, 3, 7, 14 and 30 after that first recall. No profile identifier leaves the machine.
 

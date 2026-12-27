@@ -1,6 +1,6 @@
 {
   "name": "brain-memory",
-  "version": "0.8.14",
+  "version": "0.8.15",
   "type": "module",
   "openclaw": {
     "extensions": [
@@ -10,7 +10,7 @@
       "pluginApi": ">=2026.12.3"
     },
     "build": {
-      "openclawVersion": "2026.12.3"
+      "openclawVersion": "2026.12.21"
     }
   },
   "files": [
@@ -18,6 +18,6 @@
     "dist/control-ui/index.js",
     "openclaw.plugin.json"
   ],
-  "description": "OpenClaw memory with cited recall across personal TUI sessions.",
+  "description": "Long-term memory plugin for your OpenClaw agent. Once you approve, it remembers your terminal and dashboard chats across sessions, on the Gateway computer, and recalls them with citations that open the exact message. No Brain key needed.",
   "homepage": "https://brain.new/integrations/openclaw/"
 }
