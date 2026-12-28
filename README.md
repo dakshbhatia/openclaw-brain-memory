@@ -7,8 +7,7 @@
 The driver needs two words from each message. **Mill Road. Ring twice.**
 
 Ask “Where should the walnut desk go instead?” in a new chat. Brain gives
-OpenClaw both messages, each with a citation you can open. Leave out
-“instead” and Brain finds only the order.
+OpenClaw both messages, each with a citation you can open.
 
 ## Install Brain
 
