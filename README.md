@@ -1,10 +1,13 @@
-# Give OpenClaw long-term memory with Brain
+# Brain gives OpenClaw memory across chats
 
-Brain lets OpenClaw quote an earlier chat and show who said what.
+> Deliver the walnut desk to Harbour Lane. Ring twice.
+>
+> Mill Road instead.
 
-Ask “What did **I** say I’d do?” and Brain looks for your last promise.
-Ask “What did **you** say you’d do?” and it looks for the agent’s.
-Open the citation to read the original message.
+The driver needs two words from each message. **Mill Road. Ring twice.**
+
+Ask OpenClaw about the desk in a new chat. It can quote both messages, with
+a citation you can open for each one.
 
 ## Install Brain
 
@@ -17,11 +20,10 @@ openclaw plugins install clawhub:@dakshbhatia/brain-memory
 OpenClaw asks for **Conversation access** to read messages and **Prompt injection** to put
 saved quotes in the model’s prompt. Review the permissions and answer **y** if you agree.
 
-Once you approve, Brain saves new direct messages and the agent’s final replies on your
-Gateway computer. **Your OpenClaw model and any fallback model you configure may receive
-quotes in later chats.** OpenClaw can reuse a prompt when it switches providers during a turn.
+## Turn on memory
 
-Choose where to turn on memory.
+With your approval, Brain saves direct chats on your Gateway computer and can
+send quotes to your OpenClaw model and any fallback model you configure.
 
 - **In the terminal**, run `openclaw tui`, type `/brain` and read the terms. Type `/brain approve`
   to agree. Terminal approval leaves [usage sharing](#usage-counts) off for new setups.
@@ -35,19 +37,32 @@ Every approved browser reads and adds to the same memory. Use only your own.
 
 ## Try it in two chats
 
-1. Tell OpenClaw “I’ll bring a red kite to the picnic.”
-2. Start a new chat with `/new` in the terminal or **New session** in the dashboard.
-3. Ask “What did I say I’d do?” Check that the quote about the kite names you as the speaker.
+Send the two messages above in a direct chat, one at a time. Wait for OpenClaw
+to finish each reply.
 
-In the dashboard, go to **Brain memory** and choose **View saved source** to read the message.
+Start a new chat with `/new` in the terminal or **New session** in the dashboard.
+Ask where to send the driver.
+
+> Where should the walnut desk go instead? What should the driver do at the door?
+
+Brain matches words. “Walnut desk” helps it find the order. “Instead” helps it
+find the change. If you see only the first message, ask “What did I say instead?”
+
+In the dashboard, go to **Brain memory** and choose **View saved source** for
+each citation. The second message changes the address. The first still tells
+the driver to ring twice.
+
 In OpenClaw 2026.12.21, open the three dots to find **Pages**.
-
-A promise records what someone said. It doesn’t tell you whether they did it.
 
 ## Find an earlier answer
 
-If you remember the topic, ask “What did you say about the lantern ferry pickup?”
-When one saved question matches and Brain can verify the reply, it quotes that reply or a cited excerpt.
+Ask “What did **I** say I’d do?” for your last promise or “What did **you** say
+you’d do?” for the agent’s. A promise records what someone said. It doesn’t tell
+you whether they did it.
+
+If you remember the topic, ask “What did you say about the walnut desk?”
+When one saved question matches and Brain can verify the reply, it quotes that
+reply or a cited excerpt.
 
 If you remember the words, paste the complete message in quotation marks and ask who wrote it.
 Add “Speaker only” for just the recorded sender. A sender can quote someone else.
@@ -57,9 +72,13 @@ your model answers if that speaker made one in this chat or Brain finds none in 
 
 ## What Brain saves and what it can miss
 
-Brain starts saving when you approve. It skips group chats, forwarded messages, attachments
-and unattended runs. It redacts secrets it recognizes. A message over 96 KiB triggers one
-warning in the log without the text. Brain skips that message and, if it was yours, the reply too.
+After approval, Brain saves your new direct messages and the agent’s visible final
+replies. It skips group chats, forwarded messages, attachments and unattended runs.
+It redacts secrets it recognizes. A message over 96 KiB triggers one warning in
+the log without the text. Brain skips that message and, if it was yours, the reply too.
+
+When OpenClaw switches providers during a turn, it can reuse the same prompt,
+including any quotes from earlier chats.
 
 Search matches words, including in Chinese, Japanese and Thai without spaces. When you
 change a detail, Brain keeps both messages. If it recalls several lines, it shows their
@@ -85,8 +104,8 @@ The dashboard accepts up to 2,000 messages or 2 MiB per file. Use a JSON array l
 
 ```json
 [
-  {"role": "user", "content": "Which lantern should we bring?"},
-  {"role": "assistant", "content": "Bring the saffron lantern."}
+  {"role": "user", "content": "Deliver the walnut desk to Harbour Lane. Ring twice."},
+  {"role": "user", "content": "Mill Road instead."}
 ]
 ```
 
