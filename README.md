@@ -1,4 +1,15 @@
-# Brain gives OpenClaw memory across chats
+# Brain memory for OpenClaw
+
+Brain gives AI agents memory across chats.
+Watch a new chat find the right address and cite the message that changed it.
+
+```sh
+uv run https://brain.new/docs/langchain-memory.py
+```
+
+This standalone [Python demo](https://brain.new/docs/langchain-memory.py) runs locally with a scripted model and no API key. It does not install the OpenClaw plugin. [Install the plugin](#install-brain). Use `uv` with Python 3.12+ on macOS, Linux or WSL 2.
+
+The demo edits the order. In OpenClaw, try sending the change as a separate message.
 
 > Deliver the walnut desk to Harbour Lane. Ring twice.
 >
@@ -6,8 +17,7 @@
 
 The driver needs two words from each message. **Mill Road. Ring twice.**
 
-Ask “Where should the walnut desk go instead?” in a new chat. Brain gives
-OpenClaw both messages, each with a citation you can open.
+Ask “Where should the walnut desk go instead?” in a new chat. Brain can find both messages. Open the citations to check them. If only the order comes back, ask “What did I say instead?”
 
 ## Install Brain
 
