@@ -11,7 +11,7 @@ OpenClaw both messages, each with a citation you can open.
 
 ## Install Brain
 
-Use OpenClaw 2026.12.3 or later. Local memory needs no Brain account or API key.
+Install [Brain from ClawHub](https://clawhub.ai/dakshbhatia/plugins/brain-memory) with OpenClaw 2026.12.3 or later. Local memory needs no Brain account or API key.
 
 ```sh
 openclaw plugins install clawhub:@dakshbhatia/brain-memory
