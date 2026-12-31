@@ -1,15 +1,4 @@
-# Brain memory for OpenClaw
-
-Brain gives AI agents memory across chats.
-Watch a new chat find the right address and cite the message that changed it.
-
-```sh
-uv run https://brain.new/docs/langchain-memory.py
-```
-
-This standalone [Python demo](https://brain.new/docs/langchain-memory.py) runs locally with a scripted model and no API key. It does not install the OpenClaw plugin. [Install the plugin](#install-brain). Use `uv` with Python 3.12+ on macOS, Linux or WSL 2.
-
-The demo edits the order. In OpenClaw, try sending the change as a separate message.
+# Brain gives OpenClaw memory across chats
 
 > Deliver the walnut desk to Harbour Lane. Ring twice.
 >
@@ -17,11 +6,12 @@ The demo edits the order. In OpenClaw, try sending the change as a separate mess
 
 The driver needs two words from each message. **Mill Road. Ring twice.**
 
-Ask “Where should the walnut desk go instead?” in a new chat. Brain can find both messages. Open the citations to check them. If only the order comes back, ask “What did I say instead?”
+Ask “Where should the walnut desk go instead?” in a new chat. Brain gives
+OpenClaw both messages, each with a citation you can open.
 
 ## Install Brain
 
-Install [Brain from ClawHub](https://clawhub.ai/dakshbhatia/plugins/brain-memory) with OpenClaw 2026.12.3 or later. Local memory needs no Brain account or API key.
+Use OpenClaw 2026.12.3 or later. Local memory needs no Brain account or API key.
 
 ```sh
 openclaw plugins install clawhub:@dakshbhatia/brain-memory
@@ -163,12 +153,12 @@ To pin a GitHub release, review the source when OpenClaw asks. Add `--force` to 
 an existing install. Switching from ClawHub can leave both copies on disk.
 
 ```sh
-openclaw plugins install git:github.com/dakshbhatia/openclaw-brain-memory@v0.8.16
+openclaw plugins install git:github.com/dakshbhatia/openclaw-brain-memory@v0.8.17
 ```
 
 Both packages contain the same plugin and dashboard code. ClawHub adds its scoped name,
 this guide and the icon, so its checksum differs from the
-[GitHub download](https://github.com/dakshbhatia/openclaw-brain-memory/releases/tag/v0.8.16).
+[GitHub download](https://github.com/dakshbhatia/openclaw-brain-memory/releases/tag/v0.8.17).
 Check the loaded version and hooks with `openclaw plugins inspect brain-memory --runtime --json`.
 If it says `disabled`, run `openclaw plugins enable brain-memory`. OpenClaw 2026.12.3 keeps a
 plugin off when you remove and reinstall it.
